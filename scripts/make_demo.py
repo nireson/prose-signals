@@ -107,13 +107,21 @@ def cli_page() -> str:
 
 
 class Recorder:
+    """Screenshots plus how long each one stays on screen.
+
+    Each frame carries its own duration, so typing can run quickly while holds
+    are a single frame of a second or two (smaller and smoother than repeating
+    one frame at a fixed rate).
+    """
+
     def __init__(self, page: Page, folder: Path) -> None:
-        self.page, self.folder, self.n = page, folder, 0
+        self.page, self.folder = page, folder
+        self.frames: list[tuple[Path, float]] = []
         # Where the main grid starts, below the page header.
         self.top = page.evaluate("document.querySelector('main').getBoundingClientRect().top")
 
-    def hold(self, frames: int, top: bool = True) -> None:
-        """Take one screenshot and repeat it ``frames`` times (2 frames = 1 second).
+    def hold(self, seconds: float, top: bool = True) -> None:
+        """Take one screenshot and show it for ``seconds``.
 
         ``top`` scrolls back up first so the header and verdict stay in frame; filter
         frames pass False to keep the page where the filter scrolled it.
@@ -122,50 +130,66 @@ class Recorder:
             self.page.evaluate("window.scrollTo(0, 0)")
         # Keep the grid's top edge in frame; once the page scrolls past the header, crop from 0.
         y = max(0, self.top - self.page.evaluate("window.scrollY"))
-        shot = self.folder / f"f{self.n:03d}.png"
+        shot = self.folder / f"f{len(self.frames):03d}.png"
         clip = {"x": 0, "y": y, "width": WIDTH, "height": FRAME_HEIGHT}
         self.page.screenshot(path=str(shot), clip=clip)
-        self.n += 1
-        for _ in range(frames - 1):
-            shutil.copy(shot, self.folder / f"f{self.n:03d}.png")
-            self.n += 1
+        self.frames.append((shot, seconds))
+
+    def concat_list(self) -> Path:
+        """An ffmpeg concat-demuxer list with a duration per frame."""
+        lines = [f"file '{path.name}'\nduration {secs:.2f}" for path, secs in self.frames]
+        # The demuxer ignores the last duration unless the last file is listed again.
+        lines.append(f"file '{self.frames[-1][0].name}'")
+        out = self.folder / "frames.txt"
+        out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return out
 
 
-def record(base: str, frames: Path) -> None:
+def _open_sample(page: Page, name: str) -> None:
+    page.click(f'.sample[data-name="{name}"]')
+    page.wait_for_selector(".card")
+    page.wait_for_timeout(300)
+
+
+def record(base: str, frames: Path) -> Path:
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport=VIEWPORT, device_scale_factor=1)
         page.goto(base)
         page.wait_for_selector(".sample")
         rec = Recorder(page, frames)
-        rec.hold(3)
+
+        # First frame: finished results. GitHub shows only the first frame to visitors
+        # with reduced motion turned on, and link previews often do the same.
+        _open_sample(page, "stock-explainer")
+        rec.hold(2.5)
 
         # Paste-your-own beat: type the first two paragraphs of the formulaic sample.
+        # Start the typing from a fresh page, with the "What this checks" guide beside it.
+        page.goto(base)
+        page.wait_for_selector(".sample")
         text = "\n\n".join(load_sample("stock-explainer").split("\n\n")[:2])
         page.click("#input")
-        for end in range(90, len(text) + 90, 90):
+        for end in range(60, len(text) + 60, 60):
             page.fill("#input", text[:end])
-            rec.hold(1)
-        rec.hold(2)
+            rec.hold(0.1)
+        rec.hold(1.0)
         page.click("#analyze")
         page.wait_for_selector(".card")
         page.wait_for_timeout(300)
-        rec.hold(6)
+        rec.hold(2.5)
 
         # Click a highlighted stock phrase to show the "why" panel and its passage.
         page.locator("mark.f-transitions").nth(3).click()
         page.wait_for_timeout(200)
-        rec.hold(5)
+        rec.hold(2.5)
         # The rhythm bar in the margin opens the note for the whole flat stretch.
         page.locator(".rbar").first.click()
         page.wait_for_timeout(200)
-        rec.hold(5)
+        rec.hold(2.5)
         page.keyboard.press("Escape")
 
-        page.click('.sample[data-name="stock-explainer"]')
-        page.wait_for_selector(".card")
-        page.wait_for_timeout(300)
-        rec.hold(5)
+        _open_sample(page, "stock-explainer")
         page.evaluate("window.scrollTo(0, 0)")
         page.screenshot(path=str(DOCS / "screenshot.png"))
 
@@ -180,24 +204,32 @@ def record(base: str, frames: Path) -> None:
                 "?.scrollIntoView({block: 'center', behavior: 'instant'})"
             )
             page.wait_for_timeout(200)
-            rec.hold(5, top=False)
+            rec.hold(2.0, top=False)
         page.click('.card[data-key="passive"]')
 
-        page.click('.sample[data-name="agency-memo"]')
-        page.wait_for_selector(".card")
+        # A shop newsletter: no built-in stock phrases, then the brand-voice list.
+        _open_sample(page, "bakery-newsletter")
+        rec.hold(2.0)
+        page.hover(".try-list")
+        rec.hold(1.0)
+        page.click(".try-list")
+        page.wait_for_selector(".card .badge.high")
         page.wait_for_timeout(300)
-        rec.hold(7)
+        rec.hold(3.0)
+        page.fill("#phrases", "")
+
+        _open_sample(page, "agency-memo")
+        rec.hold(2.5)
 
         # End on the human field notes, where nothing fires.
-        page.click('.sample[data-name="field-notes"]')
-        page.wait_for_selector(".card")
-        page.wait_for_timeout(300)
-        rec.hold(7)
+        _open_sample(page, "field-notes")
+        rec.hold(3.0)
 
         term = browser.new_page(viewport={"width": 760, "height": 400}, device_scale_factor=1)
         term.set_content(cli_page())
         term.locator("pre").screenshot(path=str(DOCS / "cli.png"))
         browser.close()
+        return rec.concat_list()
 
 
 def main() -> int:
@@ -217,15 +249,15 @@ def main() -> int:
         wait_for(base + "api/health")
         with tempfile.TemporaryDirectory() as tmp:
             frames = Path(tmp)
-            record(base, frames)
+            listing = record(base, frames)
             palette = (
                 "split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];"
                 "[b][p]paletteuse=dither=none"
             )
             subprocess.run(
                 [
-                    "ffmpeg", "-y", "-loglevel", "error", "-framerate", "2",
-                    "-i", str(frames / "f%03d.png"), "-vf", palette,
+                    "ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                    "-i", str(listing), "-vf", palette, "-fps_mode", "vfr",
                     str(DOCS / "demo.gif"),
                 ],
                 check=True,
