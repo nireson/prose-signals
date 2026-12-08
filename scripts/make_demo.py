@@ -35,7 +35,11 @@ from prose_signals.samples import load_sample
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-VIEWPORT = {"width": 1100, "height": 760}
+# 1000 px wide: GitHub's README column is about 880 px, so text stays readable when
+# it scales down. Frames are cropped to the main grid (the header would otherwise
+# repeat in every frame), so each one is WIDTH x FRAME_HEIGHT.
+WIDTH, FRAME_HEIGHT = 1000, 700
+VIEWPORT = {"width": WIDTH, "height": FRAME_HEIGHT + 220}
 
 
 def free_port() -> int:
@@ -105,6 +109,8 @@ def cli_page() -> str:
 class Recorder:
     def __init__(self, page: Page, folder: Path) -> None:
         self.page, self.folder, self.n = page, folder, 0
+        # Where the main grid starts, below the page header.
+        self.top = page.evaluate("document.querySelector('main').getBoundingClientRect().top")
 
     def hold(self, frames: int, top: bool = True) -> None:
         """Take one screenshot and repeat it ``frames`` times (2 frames = 1 second).
@@ -114,8 +120,11 @@ class Recorder:
         """
         if top:
             self.page.evaluate("window.scrollTo(0, 0)")
+        # Keep the grid's top edge in frame; once the page scrolls past the header, crop from 0.
+        y = max(0, self.top - self.page.evaluate("window.scrollY"))
         shot = self.folder / f"f{self.n:03d}.png"
-        self.page.screenshot(path=str(shot))
+        clip = {"x": 0, "y": y, "width": WIDTH, "height": FRAME_HEIGHT}
+        self.page.screenshot(path=str(shot), clip=clip)
         self.n += 1
         for _ in range(frames - 1):
             shutil.copy(shot, self.folder / f"f{self.n:03d}.png")
@@ -129,23 +138,48 @@ def record(base: str, frames: Path) -> None:
         page.goto(base)
         page.wait_for_selector(".sample")
         rec = Recorder(page, frames)
-        rec.hold(4)
+        rec.hold(3)
+
+        # Paste-your-own beat: type the first two paragraphs of the formulaic sample.
+        text = "\n\n".join(load_sample("stock-explainer").split("\n\n")[:2])
+        page.click("#input")
+        for end in range(90, len(text) + 90, 90):
+            page.fill("#input", text[:end])
+            rec.hold(1)
+        rec.hold(2)
+        page.click("#analyze")
+        page.wait_for_selector(".card")
+        page.wait_for_timeout(300)
+        rec.hold(6)
+
+        # Click a highlighted stock phrase to show the "why" panel and its passage.
+        page.locator("mark.f-transitions").nth(3).click()
+        page.wait_for_timeout(200)
+        rec.hold(5)
+        # The rhythm bar in the margin opens the note for the whole flat stretch.
+        page.locator(".rbar").first.click()
+        page.wait_for_timeout(200)
+        rec.hold(5)
+        page.keyboard.press("Escape")
 
         page.click('.sample[data-name="stock-explainer"]')
         page.wait_for_selector(".card")
         page.wait_for_timeout(300)
-        rec.hold(7)
-        page.screenshot(path=str(DOCS / "screenshot.png"))
-
-        # Click a highlighted stock phrase to show the "why" panel.
-        page.locator("mark.f-transitions").nth(4).click()
-        page.wait_for_timeout(200)
         rec.hold(5)
+        page.evaluate("window.scrollTo(0, 0)")
+        page.screenshot(path=str(DOCS / "screenshot.png"))
 
         for key in ("burstiness", "transitions", "passive"):
             page.evaluate("window.scrollTo(0, 0)")
             page.click(f'.card[data-key="{key}"]')
             page.wait_for_timeout(900)  # let the smooth scroll to the first passage finish
+            # The page only scrolls when the passage is off screen; the cropped frame is
+            # shorter than the window, so center it explicitly.
+            page.evaluate(
+                "document.querySelector('#annotated mark')"
+                "?.scrollIntoView({block: 'center', behavior: 'instant'})"
+            )
+            page.wait_for_timeout(200)
             rec.hold(5, top=False)
         page.click('.card[data-key="passive"]')
 
@@ -184,7 +218,10 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             frames = Path(tmp)
             record(base, frames)
-            palette = "split[a][b];" "[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none"
+            palette = (
+                "split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];"
+                "[b][p]paletteuse=dither=none"
+            )
             subprocess.run(
                 [
                     "ffmpeg", "-y", "-loglevel", "error", "-framerate", "2",

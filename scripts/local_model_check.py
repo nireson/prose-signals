@@ -25,6 +25,7 @@ import json
 import os
 import statistics
 import sys
+import urllib.error
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -94,6 +95,20 @@ class Tally:
         return f"{statistics.median(self.variation):.2f}" if self.variation else "n/a"
 
 
+def _txt_files(folder: Path, what: str) -> list[Path]:
+    """The .txt files in ``folder``, or a plain error when there are none."""
+    if not folder.is_dir():
+        raise SystemExit(f"The {what} folder {folder} doesn't exist.")
+    files = sorted(folder.glob("*.txt"))
+    if not files:
+        raise SystemExit(f"The {what} folder {folder} has no .txt files.")
+    return files
+
+
+def _plural(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", default="qwen3.5:9b")
@@ -106,15 +121,27 @@ def main() -> int:
     if not host.startswith("http"):
         host = "http://" + host
 
+    # Check folders before spending any model time.
+    human_files = _txt_files(args.human_dir, "--human-dir") if args.human_dir else []
     model = Tally()
     if args.drafts_dir:
-        for path in sorted(args.drafts_dir.glob("*.txt")):
+        for path in _txt_files(args.drafts_dir, "--drafts-dir"):
             levels = model.add(analyze(path.read_text(encoding="utf-8")))
             print(f"{path.name}: {levels}", file=sys.stderr)
     else:
         for i, prompt in enumerate(PROMPTS[: min(args.n, len(PROMPTS))], 1):
             try:
                 text = generate(host, args.model, prompt)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    print(
+                        f"Ollama is running, but the model {args.model} isn't pulled. "
+                        f"Try: ollama pull {args.model}",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(f"Ollama returned an error ({exc.code}): {exc.reason}", file=sys.stderr)
+                return 1
             except OSError as exc:
                 print(f"Could not reach Ollama at {host}: {exc}", file=sys.stderr)
                 return 1
@@ -125,13 +152,16 @@ def main() -> int:
             print(f"draft {i}: {report.word_count} words, {model.add(report)}", file=sys.stderr)
 
     human = Tally()
-    if args.human_dir:
-        for path in sorted(args.human_dir.glob("*.txt")):
+    if human_files:
+        for path in human_files:
             levels = human.add(analyze(path.read_text(encoding="utf-8")))
             print(f"human {path.name}: {levels}", file=sys.stderr)
 
     source = args.drafts_dir.name if args.drafts_dir else args.model
-    print(f"\n{model.n} drafts from {source}" + (f", {human.n} human texts" if human.n else ""))
+    print(
+        f"\n{_plural(model.n, 'draft')} from {source}"
+        + (f", {_plural(human.n, 'human text')}" if human.n else "")
+    )
     print()
     if human.n:
         print("| Signal | Model drafts elevated | Human texts elevated |")

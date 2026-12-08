@@ -4,7 +4,9 @@
 
 **prose-signals measures the stylistic signals AI-text detectors look for in a draft and highlights the passages that trip them, without rewriting a word.**
 
-![The web demo checking a formulaic sample: each signal is highlighted in place, with a card per signal on the right.](docs/demo.gif)
+![The web demo: a draft is typed in and checked, stock phrases and openers are highlighted in place, flat-rhythm stretches get a bar in the margin, and a card per signal explains each one.](docs/demo.gif)
+
+<sub>GIF not playing? [Still screenshot](docs/screenshot.png).</sub>
 
 ## Why I built this
 
@@ -21,6 +23,23 @@ I ran the signals over 8 drafts from a local model (`qwen3.5:9b`) and 10 human-w
 - **The stock-phrase list catches the obvious tells and misses plenty.** It's short on purpose, and you can add your own.
 
 Details, caveats and the command to reproduce it are under [What it catches on model output](#what-it-catches-on-model-output-and-on-human-text).
+
+### One real draft
+
+I asked `qwen3.5:9b` for a 350-word blog post for a made-up family landscaping company. This is how it opens:
+
+> There is a specific kind of magic in the air when the last frost finally gives way to the first true warmth of spring. For many homeowners, this transition from gray slumber to vibrant life feels like a fresh start. [...] At GreenLeaf Family Landscaping, we believe that spring is not just the time to plant; it is the ideal moment to design and build something truly unique for your property.
+
+What the checker said about the full 483 words:
+
+- **Rhythm: medium** (variation score 0.34). Most sentences run 16 to 26 words.
+- **Stock phrases: high**, on "not just the time to plant; it is", "vibrant" and "landscape". The last one is a miss in the other direction: a landscaping company writing "keep your landscape healthy" means it literally.
+- **Openers and passive: low.**
+- **What it missed:** the scene-setting first sentence; tacked-on clauses such as ", making root penetration difficult", ", ensuring a cohesive look" and ", creating a living canvas"; and "We don't just dig a hole and drop in a plant; we consult...", a "not just" sentence that restarts with a plain verb the rule doesn't look for.
+
+That's a fair picture of the tool: rhythm and the obvious tells land, and a careful reader still catches more. An earlier draft from the same model (a plumbing company's blog post) is where ", ensuring that", "a unique opportunity", "pays dividends" and "tirelessly" came from; I added those to the list after seeing it, which is why I generated a new draft for this example instead of showing that one.
+
+**Adapting it for a newsroom or a business:** see [Using this in a newsroom or team](#using-this-in-a-newsroom-or-team).
 
 ## Quickstart
 
@@ -40,6 +59,7 @@ uv run prose-signals samples
 uv run prose-signals check --sample stock-explainer --highlight
 uv run prose-signals check my-draft.txt --json
 uv run prose-signals check my-draft.txt --phrases house-list.txt   # add your own phrases
+uv run prose-signals check my-draft.txt --fail-on high   # exit status 3 if any signal is high
 # --no-color (or NO_COLOR=1) marks phrases as [[ ]] and longer passages as << >>
 
 # Tests + lint
@@ -63,7 +83,7 @@ PROSE_SIGNALS_PPL_URL=http://localhost:8001/v1 PROSE_SIGNALS_PPL_MODEL=your-mode
 
 Ollama can't be used for this. I checked against Ollama 0.40 here: its APIs only return log-probabilities for tokens the model generates, not for text you send it, so there's no way to score an existing sentence. Point the scorer at Ollama and it recognizes the server and stops before sending any text, with a one-line explanation (I ran this; it takes well under a second). Any other server gets one short probe first, so one that can't echo log-probabilities fails in seconds rather than after a full run. I use Ollama for the generation check under [What it catches on model output](#what-it-catches-on-model-output-and-on-human-text) instead.
 
-To regenerate the demo GIF, the screenshot and the terminal image below (needs ffmpeg; uses only the bundled samples):
+To regenerate the demo GIF, the screenshot and the terminal image below (needs ffmpeg; uses only the bundled samples; the typing at the start of the GIF is the formulaic sample's first two paragraphs):
 
 ```bash
 uv run --with playwright==1.58.0 python scripts/make_demo.py
@@ -78,6 +98,8 @@ pip install '.[api]'
 ### On the command line
 
 The CLI prints the same report: a level and a plain explanation per signal, the passages behind it, and (with `--highlight`) the text with each signal in its own color. With `--no-color` or `NO_COLOR=1`, phrases are marked `[[ ]]` and longer passages `<< >>`, each followed by its signal letters.
+
+`--fail-on medium` or `--fail-on high` makes `check` exit with status 3 when any signal reaches that level, so a shell script or CI step can stop on a flagged draft without parsing JSON. A text too short for a fair read never trips it. If `--perplexity` can't run (the extra isn't installed, or the server can't score text), the other four signals are still reported, with a one-line note on why perplexity was skipped.
 
 <details>
 <summary>Terminal output for the formulaic sample</summary>
@@ -101,7 +123,9 @@ flowchart LR
     E --> F[CLI / API / web page]
 ```
 
-Each signal returns a level (low / medium / high), a plain-language explanation, a short piece of revision advice, and the exact character spans that triggered it. Below 5 sentences or 80 words the whole report is marked too short: anything that did fire is shown as an "early read" rather than a red "high", and every signal that found nothing shows "n/a" instead of a reassuring "low."
+Each signal returns a level (low / medium / high), a plain-language explanation, a short piece of revision advice, and the exact character spans that triggered it. Below 5 sentences or 80 words the whole report is marked too short: anything that did fire is shown as an "early read" rather than a red "high", and every signal that found nothing shows "n/a" instead of a reassuring "low." When a long text comes back as only a few huge sentences (a pasted table, text with no full stops), the report says it couldn't find sentence breaks rather than calling it short.
+
+On the web page, stock phrases and opener words get a tinted fill, passive and perplexity get underlines, and flat-rhythm stretches get a bar in the left margin so they don't bury the word-level marks. Clicking a highlight or a bar shades the whole passage the note describes.
 
 Headings and list items are kept out of the rhythm and opener statistics. A pasted "## Pricing" or a bare "Access anywhere" line between paragraphs is a title, not a two-word sentence, and counting it as one would make a flat draft look varied. Passive voice still checks list items.
 
@@ -109,7 +133,7 @@ Headings and list items are kept out of the rhythm and opener statistics. A past
 |---|---|---|
 | **Sentence rhythm** | Coefficient of variation of sentence word counts (the "variation score"); also scans 5-sentence windows | The variation score is under 0.40, or two or more stretches of 5 sentences each sit within 20% of the same length. A single flat stretch in otherwise varied prose is highlighted but doesn't raise the level. When the score alone sets the level, the longest run of mid-length sentences is highlighted so there's something to look at |
 | **Sentence openers** | Share of sentences in each opening bucket (subject-first, prepositional, connector, adverb, participle, conjunction, fronted phrase such as "Inside," or "Now", quotation, number); runs of the same first word | 3+ sentences in a row start with the same word, or, in texts of 10+ sentences, one bucket other than subject-first covers more than half. A subject-first majority is reported but never raises the level: it is the normal shape of English, and in testing it fired on human news and encyclopedia prose more often than on model drafts. Only the opening words are highlighted |
-| **Stock phrases** | Whole-phrase matches against a short, editable list ("furthermore", "it's important to note", "delve", "peace of mind"), straight or curly apostrophes alike, plus four pattern rules for constructions ("not just X, but Y", "simple yet profound", a tacked-on ", proving that..." clause, "reminds us that") and any phrases you add | At least two hits, and more than one every 333 words (3 per 1,000) or any phrase used twice. Plain descriptive words ("vibrant", "bustling", "landscape") are highlighted but only counted when a stronger stock phrase is also there, so a travel writer using them literally isn't flagged |
+| **Stock phrases** | Whole-phrase matches against a short, editable list ("furthermore", "it's important to note", "delve", "peace of mind"), straight or curly apostrophes alike, plus four pattern rules for constructions ("not just X, but Y", "simple yet profound", a tacked-on ", proving that..." or ", ensuring that..." clause, "reminds us that") and any phrases you add | At least two hits, and more than one every 333 words (3 per 1,000) or any phrase used twice. Plain descriptive words ("vibrant", "bustling", "landscape") are highlighted but only counted when a stronger stock phrase is also there, so a travel writer using them literally isn't flagged |
 | **Passive voice** | Regex for a "to be" form followed by a past participle, with a stoplist for false friends like "often" and "open" and for state-of-being words like "tired", "closed" and "excited" | More than 18% of sentences |
 | **Perplexity** (optional) | GPT-2 (or server-scored) perplexity of each sentence of 6+ words | More than 30% of sentences fall below 25 |
 
@@ -154,6 +178,27 @@ uv run python scripts/local_model_check.py --model qwen3.5:9b -n 8 --save-dir /t
 uv run python scripts/local_model_check.py --drafts-dir /tmp/drafts --human-dir /path/to/human-txt
 ```
 
+## Using this in a newsroom or team
+
+The engine is small on purpose, so it's easy to bend to a particular desk:
+
+- **A house phrase list.** Every publication has its own tired phrases. Paste them into "Add your own phrases" on the web page, put them in a text file for `--phrases house-list.txt`, or send them as `extra_phrases` to the HTTP API (or from Python). They get flagged and counted alongside the built-in list.
+- **A pre-submission check.** Run `prose-signals check draft.txt --fail-on high` over a folder of drafts in a script (it exits with status 3 on a flagged draft), or call `POST /api/analyze` from a CMS plugin, so writers see the flags before an editor runs a detector on their copy.
+- **Thresholds per genre.** Each signal's cut-offs are constants at the top of its module (`signals/burstiness.py`, `signals/passive.py` and so on). They aren't settable per request; a wire desk and a features desk want different numbers, and a fork for either is a few lines.
+- **Your own model for perplexity.** Swap GPT-2 for a model you already run, through `scorer=` or an OpenAI-compatible server.
+
+### For a small business or content team
+
+The same pieces fit a business that publishes AI-assisted blog posts, product pages, newsletters or client emails and wants them to sound like the business rather than a template:
+
+- **A brand-voice list.** The phrase file doubles as a banned-words list: the phrases your brand never uses, the competitor slogans you don't want to echo, the filler your team keeps reaching for.
+- **A check before anything goes out.** `POST /api/analyze` is one HTTP call that takes the draft and your phrase list together (`{"text": ..., "extra_phrases": [...]}`), so it can sit behind a WordPress pre-publish hook, a Google Docs add-on built with Apps Script, or a Zapier or Make step that checks drafts as they land in a folder.
+- **Cut-offs per content type.** A product page and a founder's letter shouldn't be held to the same rhythm or passive-voice numbers. Each cut-off is a single constant, so separate settings per content type are a small change in a fork rather than an option today.
+
+If you'd like a version of this adapted to your desk or your business, you can reach me through my [GitHub profile](https://github.com/nireson). A typical setup is a house phrase list built from your own style guide and past edits, cut-offs set for the kinds of copy you publish, and the check wired into the CMS or shared drive your team already uses, so it runs before anything goes out.
+
+It stays a set of transparent heuristics. Nothing here is trained, so nothing here can be "tuned to beat" a particular detector, and I think that's the right line for a tool writers use on their own work.
+
 ## Using it from code
 
 ### As a library
@@ -170,39 +215,26 @@ for signal in report.elevated:
 
 Pass `scorer=` with any `Callable[[str], float]` that returns a perplexity to use a different language model (`perplexity.OpenAICompatScorer` covers OpenAI-style servers), and `extra_phrases=[...]` to add your own stock phrases.
 
-### HTTP API
+<details>
+<summary><strong>HTTP API</strong></summary>
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| `POST` | `/api/analyze` | `{"text": "...", "perplexity": false}` | word/sentence counts, per-signal results with character spans, and `segments` that tile the text for highlighting |
+| `POST` | `/api/analyze` | `{"text": "...", "perplexity": false, "extra_phrases": ["cash flow"]}` | word/sentence counts, per-signal results with character spans, and `segments` that tile the text for highlighting |
 | `GET` | `/api/samples` | | bundled sample texts with titles and descriptions |
-| `GET` | `/api/health` | | status, version, the character limit, and whether perplexity is available |
+| `GET` | `/api/health` | | status, version, the character and phrase limits, and whether perplexity is available |
 | `GET` | `/` | | the static demo page |
+
+Only `text` is required. `extra_phrases` takes up to 200 phrases of up to 80 characters each, for that request only. Unknown fields are refused rather than ignored, so a typo comes back as an error. The report also carries `prose_sentence_count` (sentences outside headings and lists, which is what rhythm and openers measure), `too_short`, `no_sentence_breaks` and a plain `short_reason`.
 
 Interactive docs are at `/docs` while the server runs. Text is analyzed in memory and never stored. Requests are capped at 50,000 characters (`PROSE_SIGNALS_MAX_CHARS`); errors come back as one plain sentence in `detail` and never echo the submitted text.
 
-## Using this in a newsroom or team
-
-The engine is small on purpose, so it's easy to bend to a particular desk:
-
-- **A house phrase list.** Every publication has its own tired phrases. Put them in a text file, one per line, and pass `--phrases house-list.txt` (or `extra_phrases=` from Python). They get flagged and counted alongside the built-in list.
-- **A pre-submission check.** Run `prose-signals check draft.txt --json` in a script over a folder of drafts, or call `POST /api/analyze` from a CMS plugin, so writers see the flags before an editor runs a detector on their copy.
-- **Thresholds per genre.** Each signal's cut-offs are constants at the top of its module (`signals/burstiness.py`, `signals/passive.py` and so on). A wire desk and a features desk want different numbers, and a fork for either is a few lines.
-- **Your own model for perplexity.** Swap GPT-2 for a model you already run, through `scorer=` or an OpenAI-compatible server.
-
-### For a small business or content team
-
-The same pieces fit a business that publishes AI-assisted blog posts, product pages, newsletters or client emails and wants them to sound like the business rather than a template:
-
-- **A brand-voice list.** The phrase file doubles as a banned-words list: the phrases your brand never uses, the competitor slogans you don't want to echo, the filler your team keeps reaching for.
-- **A check before anything goes out.** `POST /api/analyze` is one HTTP call, so it can sit behind a WordPress pre-publish hook, a Google Docs add-on built with Apps Script, or a Zapier or Make step that checks drafts as they land in a folder.
-- **Cut-offs per content type.** A product page and a founder's letter shouldn't be held to the same rhythm or passive-voice numbers, and each cut-off is a single constant.
-
-If you'd like a version of this adapted to your desk or your business, you can reach me through my [GitHub profile](https://github.com/nireson). A typical setup is a house phrase list built from your own style guide and past edits, cut-offs set for the kinds of copy you publish, and the check wired into the CMS or shared drive your team already uses, so it runs before anything goes out.
-
-It stays a set of transparent heuristics. Nothing here is trained, so nothing here can be "tuned to beat" a particular detector, and I think that's the right line for a tool writers use on their own work.
+</details>
 
 ## Stack
+
+<details>
+<summary>Dependencies and layout</summary>
 
 - Python 3.12, standard library only for the core analyzer (no NLP dependencies; the server-based perplexity scorer uses `urllib`)
 - FastAPI + Uvicorn for the HTTP API (`api` extra, included in the dev environment)
@@ -221,17 +253,19 @@ src/prose_signals/
   api.py             FastAPI app
   web/index.html     demo page
 scripts/
-  make_demo.py       regenerates docs/demo.gif and docs/screenshot.png
+  make_demo.py       regenerates docs/demo.gif, docs/screenshot.png and docs/cli.png
   local_model_check.py  generates drafts with Ollama and tallies which signals fire
 tests/               pytest suite (perplexity tested with a fake scorer and a mocked server)
 ```
 
+</details>
+
 ## Limitations
 
 - These are heuristics. Every pattern flagged here also appears in good human writing; a flag means "reread this," not "a machine wrote this."
-- The stock-phrase list is short on purpose and misses plenty of model phrasing ("represents a fundamental shift", "goes far beyond", scene-setting openers like "As the crisp air of autumn settles in"). The pattern rules catch some constructions, and they fire on human writing too ("not only... but" is ordinary English).
+- The stock-phrase list is short on purpose and misses plenty of model phrasing ("represents a fundamental shift", "goes far beyond", scene-setting openers like "As the crisp air of autumn settles in", most tacked-on ", ...ing" clauses). The pattern rules catch some constructions, and they fire on human writing too ("not only... but" is ordinary English). The tacked-on clause rule only takes ", ensuring that/you/your..." and ", making it easier/harder/possible...", because ", ensuring the bill passes" is ordinary news syntax.
 - Heading detection is a rule of thumb: markdown headings, list markers, and short lines with no closing punctuation that stand alone in their paragraph. A one-line paragraph without a full stop is treated as a title.
-- The sentence splitter is regex-based. It handles common abbreviations and initials ("J.P. Morgan") but will occasionally split or merge oddly on unusual punctuation.
+- The sentence splitter is regex-based. It handles common abbreviations and initials ("J.P. Morgan"), accented capitals ("Ángela", "Øresund"), "¿" and "¡", currency signs and brand names like "iPhone", but a sentence that starts with an ordinary lowercase word is merged into the one before it, and it will occasionally split or merge oddly on unusual punctuation.
 - The passive-voice check is a pattern match, not a parse. It misses some passives, and although common state words ("was tired", "is closed") are skipped, other adjectives that look like participles still count.
 - The openers check buckets sentences by their first word, plus whether a comma follows it. A capitalized first word that isn't on one of its short lists counts as subject-first, which is usually right ("Analysts said...") but not always.
 - Thresholds are general rules of thumb for English editorial prose, not tuned against a detector. Fiction, poetry, legal text and technical docs have different norms.
