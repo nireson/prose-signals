@@ -41,7 +41,12 @@
   header .sub { margin: 6px 0 0; color: var(--muted); max-width: 72ch; font-size: 15px; }
 
   main { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 32px; padding: 22px 32px 40px; align-items: start; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 18px 16px 32px; gap: 20px; } header { padding: 20px 16px 14px; } }
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; padding: 18px 12px 32px; gap: 20px; } header { padding: 20px 16px 14px; }
+    /* A wider measure on phones: about two more words a line. */
+    textarea, #annotated { padding: 14px 14px 14px 18px; font-size: 17px; line-height: 1.65; }
+    .rbar { left: 5px; width: 4px; }
+  }
 
   .samples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   .samples .intro { width: 100%; font-size: 14px; color: var(--muted); margin: 0 0 2px; }
@@ -59,7 +64,19 @@
     font: 18px/1.75 Georgia, "Times New Roman", serif;
   }
   textarea { resize: vertical; }
-  #annotated { white-space: pre-wrap; display: none; }
+  /* pre-line keeps paragraph breaks but drops the space at the end of a wrapped line,
+     so underlines stop at the last word instead of running on past it. */
+  #annotated { white-space: pre-line; display: none; position: relative; }
+  /* Sentence rhythm is drawn as a bar in the left margin, not a fill, so it never
+     drowns out the word-level highlights. */
+  .rbar { position: absolute; left: 9px; width: 5px; border-radius: 3px; background: var(--burstiness); opacity: .75; cursor: pointer; }
+  .rbar:hover, .rbar.on { opacity: 1; box-shadow: 0 0 0 2px var(--burstiness-tint); }
+  .stale { opacity: .45; }
+  .stale-note { margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--rule); border-radius: 4px; font-size: 14px; color: var(--ink); }
+  details.phrases { margin-top: 12px; font-size: 14px; }
+  details.phrases summary { cursor: pointer; color: var(--ink); }
+  details.phrases p { margin: 6px 0; color: var(--muted); font-size: 13.5px; }
+  details.phrases textarea { min-height: 92px; padding: 8px 10px; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
   .legend { display: none; flex-wrap: wrap; gap: 5px; margin: 0 0 10px; }
   .legend .swatch { width: 16px; }
@@ -77,6 +94,7 @@
   .swatch { width: 22px; height: 12px; border-radius: 2px; flex: none; display: inline-block; }
   .swatch.fill { border: 1px solid; border-bottom-width: 3px; }
   .swatch.line { background: transparent; border-bottom: 3px solid; height: 10px; }
+  .swatch.bar { width: 5px !important; height: 15px; border-radius: 2px; margin: 0 6px 0 5px; }
 
   mark { color: inherit; background: transparent; border-radius: 2px; padding: 1px 0; cursor: pointer; }
   mark { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
@@ -84,6 +102,8 @@
   mark.f-openers { background: var(--openers-tint); box-shadow: inset 0 -2px var(--openers); }
   mark.f-transitions { background: var(--transitions-tint); }
   mark:focus-visible { outline: 2px solid #1d5fbf; }
+  mark.r-only { cursor: pointer; }
+  mark.in-span:not(.f-transitions):not(.f-openers) { background-color: #ebe5d6; }
   mark.selected { outline: 2px solid var(--ink); outline-offset: 1px; }
 
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
@@ -96,9 +116,10 @@
   label.check { font-size: 14px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
   label.check.off { opacity: 0.7; }
   .count { font-size: 13px; color: var(--muted); margin-left: auto; }
+  .count.over { color: var(--high); font-weight: 700; }
   .error { color: var(--high); font-size: 15px; margin-top: 10px; }
 
-  aside { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; scroll-padding-top: 12px; }
+  aside { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; padding-bottom: 40px; scroll-padding-top: 12px; scroll-padding-bottom: 48px; }
   /* A fade at the bottom says "more below" when the results column scrolls. */
   aside.more { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); }
   @media (max-width: 860px) { aside { position: static; max-height: none; overflow: visible; } aside.more { -webkit-mask-image: none; mask-image: none; } }
@@ -182,6 +203,11 @@
       <label class="check" id="ppl-label"><input type="checkbox" id="ppl"> <span id="ppl-text">Add perplexity (model-based)</span></label>
       <span class="count" id="count"></span>
     </div>
+    <details class="phrases" id="phrases-box">
+      <summary>Add your own phrases <span id="phrases-count"></span></summary>
+      <p>One per line: a house style list, or words your brand avoids. They are flagged as stock phrases for this check only and are not stored.</p>
+      <textarea id="phrases" aria-label="Your own phrases, one per line" placeholder="cash flow&#10;world-class&#10;circle back"></textarea>
+    </details>
     <div class="error" id="error" role="alert"></div>
     <div id="selected" role="dialog" aria-label="Why this passage is highlighted"></div>
   </section>
@@ -204,7 +230,7 @@ const SIGNALS = {
   openers:     { label: "Sentence openers",  short: "Openers", style: "fill", about: "Sentences that keep starting the same way, or with the same word." },
   passive:     { label: "Passive voice",     short: "Passive", style: "line", about: "Sentences where the action is done to the subject (“was cut”)." },
   perplexity:  { label: "Perplexity",        short: "Perplexity", style: "line", about: "Sentences a language model finds very easy to predict." },
-  burstiness:  { label: "Sentence rhythm",   short: "Rhythm", style: "fill", about: "Stretches where every sentence is about the same length." },
+  burstiness:  { label: "Sentence rhythm",   short: "Rhythm", style: "bar", about: "Stretches where every sentence is about the same length, marked with a bar in the margin." },
 };
 const ORDER = Object.keys(SIGNALS);
 const FILLS = ORDER.filter((k) => SIGNALS[k].style === "fill");
@@ -212,11 +238,26 @@ const LINES = ORDER.filter((k) => SIGNALS[k].style === "line");
 
 function swatchEl(key) {
   const s = document.createElement("span");
-  s.className = `swatch ${SIGNALS[key]?.style || "fill"}`;
+  const style = SIGNALS[key]?.style || "fill";
+  s.className = `swatch ${style}`;
   s.setAttribute("aria-hidden", "true");
-  if (SIGNALS[key]?.style === "line") s.style.borderColor = `var(--${key})`;
+  if (style === "line") s.style.borderColor = `var(--${key})`;
+  else if (style === "bar") s.style.background = `var(--${key})`;
   else { s.style.background = `var(--${key}-tint)`; s.style.borderColor = `var(--${key})`; }
   return s;
+}
+
+// Curly quotes for the explanations, to match the rest of the page.
+function curly(str) {
+  return str
+    .replace(/(^|[\s(\[{—-])"/g, "$1\u201c").replace(/"/g, "\u201d")
+    .replace(/(^|[\s(\[{—-])'/g, "$1\u2018").replace(/'/g, "\u2019");
+}
+
+// Cards and chips share one order: most serious first.
+function ranked(signals) {
+  const rank = (s) => ({ high: 0, medium: 1, low: 2 })[s.measured === false ? "low" : s.level] + (s.measured === false ? 1 : 0);
+  return [...signals].sort((a, b) => rank(a) - rank(b));
 }
 
 // On a too-short text, anything that fired is an early read: never a red "high".
@@ -240,7 +281,7 @@ function renderGuide() {
   }
   wrap.appendChild(dl);
   const note = document.createElement("p");
-  note.textContent = "The stock-phrase list is short on purpose, so a clean result is not a clean bill. The command-line version takes your own list (a house style guide, say) with --phrases.";
+  note.textContent = "The stock-phrase list is short on purpose, so a clean result is not a clean bill. Add your own phrases (a house style list, say) under the text box.";
   note.style.marginTop = "14px";
   wrap.appendChild(note);
   results.replaceChildren(wrap);
@@ -290,18 +331,45 @@ function showEditor() {
 }
 
 function updateCount() {
-  const n = input.value.length;
-  $("count").textContent = n ? `${n.toLocaleString()} / ${health.max_chars.toLocaleString()} characters` : "";
+  const n = input.value.length, max = health.max_chars;
+  const over = n > max;
+  $("count").textContent = !n ? "" : over
+    ? `${n.toLocaleString()} / ${max.toLocaleString()} characters, over the limit by ${(n - max).toLocaleString()}`
+    : `${n.toLocaleString()} / ${max.toLocaleString()} characters`;
+  $("count").classList.toggle("over", over);
+  if (over) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+}
+
+// Once the text changes after a check, the results describe text that's gone.
+function markStale() {
+  if (!lastReport || results.querySelector(".stale-note")) return;
+  for (const el of results.children) el.classList.add("stale");
+  const n = document.createElement("p"); n.className = "stale-note";
+  n.textContent = "These results are for the earlier text. Check this draft again to update them.";
+  results.prepend(n);
+}
+
+function phraseList() {
+  return $("phrases").value.split("\n").map((p) => p.trim()).filter((p) => p && !p.startsWith("#"));
+}
+function updatePhraseCount() {
+  const n = phraseList().length;
+  $("phrases-count").textContent = n ? `(${n})` : "";
 }
 
 async function run() {
   const text = input.value;
   $("error").textContent = "";
-  if (!text.trim()) { $("error").textContent = "Paste some text first, or open a sample."; return; }
+  const refuse = (msg) => { $("error").textContent = msg; lastReport = null; renderGuide(); };
+  if (!text.trim()) return refuse("Paste some text first, or open a sample.");
   if (text.length > health.max_chars) {
-    $("error").textContent = `This demo takes up to ${health.max_chars.toLocaleString()} characters (about ${Math.round(health.max_chars / 6).toLocaleString()} words). This text has ${text.length.toLocaleString()}. Try a shorter excerpt.`;
-    return;
+    const words = Math.round(health.max_chars / 6 / 1000) * 1000;
+    return refuse(`This demo takes up to ${health.max_chars.toLocaleString()} characters (about ${words.toLocaleString()} words). This text has ${text.length.toLocaleString()}. Try a shorter excerpt.`);
   }
+  const extra = phraseList();
+  const maxPhrases = health.max_phrases || 200;
+  if (extra.length > maxPhrases) return refuse(`Up to ${maxPhrases} of your own phrases per check. This list has ${extra.length}.`);
+  if (extra.some((p) => p.length > 80)) return refuse("Each of your own phrases can be up to 80 characters.");
   lastReport = null; activeKey = null;
   results.innerHTML = `<p class="meta">Checking…</p>`;
   $("selected").style.display = "none";
@@ -309,7 +377,7 @@ async function run() {
   try {
     const res = await fetch("/api/analyze", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, perplexity: $("ppl").checked }),
+      body: JSON.stringify({ text, perplexity: $("ppl").checked, extra_phrases: extra }),
     });
     let data = {};
     try { data = await res.json(); } catch (e) { /* non-JSON error */ }
@@ -319,6 +387,7 @@ async function run() {
     renderAll();
     input.style.display = "none"; annotated.style.display = "block"; $("legend").style.display = "flex"; $("legend").classList.add("on");
     $("edit").hidden = false; $("analyze").hidden = true; $("count").textContent = "";
+    drawBars(); updateFade();
   } catch (e) {
     $("error").textContent = e.message === "Failed to fetch" ? "Could not reach the server. Is prose-signals serve still running?" : e.message;
     renderGuide();
@@ -327,7 +396,7 @@ async function run() {
   }
 }
 
-function renderAll() { renderText(); renderLegend(); renderCards(); renderSummary(); updateFade(); }
+function renderAll() { renderText(); renderLegend(); renderCards(); renderSummary(); drawBars(); updateFade(); }
 
 const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const aside = $("results-col");
@@ -336,15 +405,23 @@ function updateFade() {
   aside.classList.toggle("more", more);
 }
 aside.addEventListener("scroll", updateFade);
-window.addEventListener("resize", updateFade);
+window.addEventListener("resize", () => { updateFade(); drawBars(); });
 
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 function counts(r) { return `${plural(r.word_count, "word")}, ${plural(r.sentence_count, "sentence")}`; }
+// When headings or list items are left out, say so, so the openers card's count isn't a puzzle.
+function proseNote(r) {
+  const p = r.prose_sentence_count;
+  return p != null && p !== r.sentence_count
+    ? ` ${p.toLocaleString()} in running prose; headings and list items aren’t counted for rhythm or openers.`
+    : "";
+}
 function headline(r) {
   const measured = r.signals.filter((s) => s.measured !== false);
+  if (r.no_sentence_breaks) return "Couldn’t find sentence breaks";
   if (r.too_short) return "Too short for a fair read";
   if (!r.elevated_count) return "No signal stands out";
-  return `${r.elevated_count} of ${measured.length} signals stand out`;
+  return `${r.elevated_count} of ${measured.length} signals ${r.elevated_count === 1 ? "stands" : "stand"} out`;
 }
 
 // On narrow screens the cards sit below the text, so put the verdict above it.
@@ -374,52 +451,105 @@ function setActive(key) {
   if (card && window.matchMedia("(min-width: 861px)").matches) card.scrollIntoView({ block: "nearest", behavior });
 }
 
-function notesFor(seg) {
-  const out = [];
+// Which span of each signal a segment belongs to: "transitions:2 burstiness:0".
+function spanIds(seg, keys) {
+  const ids = [];
   for (const sig of lastReport.signals) {
-    if (!seg.signals.includes(sig.key)) continue;
-    if (activeKey && sig.key !== activeKey) continue;
-    const sp = sig.spans.find((sp) => sp.start <= seg.start && seg.end <= sp.end);
-    if (sp) out.push({ sig, note: sp.note });
+    if (!keys.includes(sig.key)) continue;
+    const i = sig.spans.findIndex((sp) => sp.start <= seg.start && seg.end <= sp.end);
+    if (i >= 0) ids.push(`${sig.key}:${i}`);
   }
-  return out;
+  return ids;
+}
+
+function notesFor(ids) {
+  return ids.map((id) => {
+    const [key, i] = id.split(":");
+    const sig = lastReport.signals.find((s) => s.key === key);
+    return { sig, span: sig.spans[+i], note: curly(sig.spans[+i].note) };
+  });
 }
 
 function renderText() {
   annotated.replaceChildren();
-  lastReport.segments.forEach((seg, i) => {
+  const seen = new Set();
+  lastReport.segments.forEach((seg) => {
     const keys = activeKey ? seg.signals.filter((k) => k === activeKey) : seg.signals;
     if (!keys.length) { annotated.appendChild(document.createTextNode(seg.text)); return; }
     const m = document.createElement("mark");
     m.textContent = seg.text;
-    m.tabIndex = 0;
-    const fill = FILLS.find((k) => keys.includes(k));
-    if (fill) m.classList.add(`f-${fill}`);
+    const ids = spanIds(seg, keys);
+    m.dataset.spans = ids.join(" ");
+    // Rhythm shows as a margin bar; it only fills the text when it is the chosen filter.
+    const fills = activeKey === "burstiness" ? ["burstiness"] : FILLS;
+    const fill = fills.find((k) => keys.includes(k));
+    if (fill) m.classList.add(`f-${fill}`); else if (!LINES.some((k) => keys.includes(k))) m.classList.add("r-only");
     const lines = LINES.filter((k) => keys.includes(k));
     const shadows = lines.map((k, j) => `inset 0 -${3 * (j + 1)}px var(--${k})`);
     // The openers rule would sit on top of a passive underline; the purple fill is enough there.
     if (fill === "openers" && !lines.length) shadows.push("inset 0 -2px var(--openers)");
     if (shadows.length) m.style.boxShadow = shadows.join(", ");
-    const notes = notesFor(seg);
-    m.setAttribute("aria-label", `${seg.text.trim().slice(0, 60)}. Flagged: ${notes.map((n) => n.sig.label).join(", ")}`);
-    m.onclick = () => select(m, seg);
-    m.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(m, seg); } };
+    // One tab stop per flagged passage, named by what was flagged, never on bare whitespace.
+    const fresh = ids.filter((id) => !seen.has(id));
+    ids.forEach((id) => seen.add(id));
+    if (fresh.length && seg.text.trim()) {
+      m.tabIndex = 0;
+      const what = notesFor(fresh).map((n) => `${n.sig.label}: ${n.note}`).join("; ");
+      m.setAttribute("aria-label", `${what}. Passage starts “${seg.text.trim().slice(0, 50)}”`);
+    }
+    m.onclick = () => select(m, ids);
+    m.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(m, ids); } };
     annotated.appendChild(m);
   });
 }
 
-function select(markEl, seg) {
-  annotated.querySelectorAll("mark.selected").forEach((x) => x.classList.remove("selected"));
+// Rhythm bars: one per flat stretch, from the top of its first line to the bottom of its last.
+function drawBars() {
+  annotated.querySelectorAll(".rbar").forEach((b) => b.remove());
+  if (!lastReport || annotated.style.display === "none") return;
+  if (activeKey && activeKey !== "burstiness") return;
+  const sig = lastReport.signals.find((s) => s.key === "burstiness");
+  if (!sig) return;
+  const box = annotated.getBoundingClientRect();
+  sig.spans.forEach((sp, i) => {
+    const id = `burstiness:${i}`;
+    const marks = [...annotated.querySelectorAll("mark")].filter((m) => m.dataset.spans.split(" ").includes(id));
+    if (!marks.length) return;
+    const rects = marks.flatMap((m) => [...m.getClientRects()]).filter((r) => r.width > 0);
+    if (!rects.length) return;
+    const top = Math.min(...rects.map((r) => r.top)), bottom = Math.max(...rects.map((r) => r.bottom));
+    const bar = document.createElement("div");
+    bar.className = "rbar";
+    bar.dataset.span = id;
+    bar.title = `Sentence rhythm: ${curly(sp.note)}`;
+    bar.style.top = `${top - box.top + 2}px`;
+    bar.style.height = `${bottom - top - 4}px`;
+    bar.onclick = (e) => { e.stopPropagation(); select(marks[0], [id]); };
+    annotated.appendChild(bar);
+  });
+}
+
+function clearSelection() {
+  annotated.querySelectorAll("mark.selected, mark.in-span, .rbar.on").forEach((x) => x.classList.remove("selected", "in-span", "on"));
+}
+
+function select(markEl, ids) {
+  clearSelection();
+  // Outline the clicked words, and shade the whole passage each note describes.
+  const all = [...annotated.querySelectorAll("mark")];
+  const members = all.filter((m) => m.dataset.spans.split(" ").some((id) => ids.includes(id)));
+  members.forEach((m) => m.classList.add("in-span"));
+  annotated.querySelectorAll(".rbar").forEach((b) => { if (ids.includes(b.dataset.span)) b.classList.add("on"); });
   markEl.classList.add("selected");
   const box = $("selected");
   box.replaceChildren();
   const h = document.createElement("h4");
   const t = document.createElement("span"); t.textContent = "Why this passage is highlighted";
   const close = document.createElement("button"); close.textContent = "Close";
-  close.onclick = () => { box.style.display = "none"; markEl.classList.remove("selected"); markEl.focus(); };
+  close.onclick = () => { box.style.display = "none"; clearSelection(); markEl.focus(); };
   h.append(t, close);
   const ul = document.createElement("ul");
-  for (const { sig, note } of notesFor(seg)) {
+  for (const { sig, note } of notesFor(ids)) {
     const li = document.createElement("li");
     const b = document.createElement("strong"); b.textContent = `${sig.label}: `;
     li.append(b, note);
@@ -427,20 +557,23 @@ function select(markEl, seg) {
   }
   box.append(h, ul);
   box.style.display = "block";
-  // Anchor under the clicked passage (desktop); the stylesheet turns it into a bottom sheet on phones.
+  // Anchor below the last line of the whole passage, so the popover never covers it
+  // (desktop); the stylesheet turns it into a bottom sheet on phones.
   const host = box.offsetParent || box.parentElement;
   const hostRect = host.getBoundingClientRect();
-  const rects = markEl.getClientRects();
-  const r = rects[rects.length - 1] || markEl.getBoundingClientRect();
-  const left = Math.max(0, Math.min(r.left - hostRect.left, hostRect.width - box.offsetWidth));
+  const rects = members.flatMap((m) => [...m.getClientRects()]).filter((r) => r.width > 0);
+  const clicked = markEl.getClientRects();
+  const last = rects.reduce((a, r) => (!a || r.bottom > a.bottom ? r : a), null) || clicked[clicked.length - 1] || markEl.getBoundingClientRect();
+  const first = rects.reduce((a, r) => (!a || r.top < a.top ? r : a), null) || last;
+  const anchor = clicked[clicked.length - 1] || last;
+  const left = Math.max(0, Math.min(anchor.left - hostRect.left, hostRect.width - box.offsetWidth));
   box.style.left = `${left}px`;
-  box.style.top = `${r.bottom - hostRect.top + 8}px`;
+  box.style.top = `${last.bottom - hostRect.top + 8}px`;
   if (window.matchMedia("(max-width: 860px)").matches) return;
   // Near the bottom of the window, open above the passage instead; if neither fits, scroll.
   const below = box.getBoundingClientRect();
   if (below.bottom > window.innerHeight - 8) {
-    const top = rects[0] || r;
-    if (top.top - box.offsetHeight - 8 >= 0) box.style.top = `${top.top - hostRect.top - box.offsetHeight - 8}px`;
+    if (first.top - box.offsetHeight - 8 >= 0) box.style.top = `${first.top - hostRect.top - box.offsetHeight - 8}px`;
     else box.scrollIntoView({ block: "nearest", behavior: reduceMotion() ? "auto" : "smooth" });
   }
 }
@@ -448,7 +581,7 @@ function select(markEl, seg) {
 function renderLegend() {
   const legend = $("legend");
   legend.replaceChildren();
-  for (const sig of lastReport.signals) {
+  for (const sig of ranked(lastReport.signals)) {
     const c = document.createElement("button");
     c.className = "chip";
     c.setAttribute("aria-pressed", String(activeKey === sig.key));
@@ -473,20 +606,20 @@ function renderCards() {
   const meta = document.createElement("p");
   meta.className = "meta";
   const anySpans = r.signals.some((s) => s.spans.length);
-  meta.textContent = `${counts(r)}.` + (anySpans ? " Click a highlight to see why it was flagged, or a signal to show it alone." : "");
+  meta.textContent = `${counts(r)}.${proseNote(r)}` + (anySpans ? " Click a highlight or a margin bar to see why it was flagged, or a signal to show it alone." : "");
   results.append(head, meta);
   if (r.too_short) {
     const n = document.createElement("p"); n.className = "notice";
-    n.textContent = "Every signal needs at least 5 sentences and about 80 words before its numbers mean much. Anything highlighted is an early read, and n/a means nothing showed up yet. Paste a longer passage for a fair read.";
+    n.textContent = r.no_sentence_breaks
+      ? `${r.short_reason} Anything highlighted is an early read, and n/a means it couldn’t be measured.`
+      : "Every signal needs at least 5 sentences and about 80 words before its numbers mean much. Anything highlighted is an early read, and n/a means nothing showed up yet. Paste a longer passage for a fair read.";
     results.appendChild(n);
   } else {
     const cav = document.createElement("p"); cav.className = "caveat";
     cav.textContent = "A flag is a reason to reread, not proof. Careful human writing trips these signals too.";
     results.appendChild(cav);
   }
-  const rank = (s) => ({ high: 0, medium: 1, low: 2 })[s.measured === false ? "low" : s.level] + (s.measured === false ? 1 : 0);
-  const sorted = [...r.signals].sort((a, b) => rank(a) - rank(b));
-  for (const sig of sorted) {
+  for (const sig of ranked(r.signals)) {
     const card = document.createElement("div");
     const quiet = sig.measured === false || sig.level === "low";
     card.className = quiet ? "card quiet" : levelOf(sig) === "early" ? "card early" : "card";
@@ -499,17 +632,20 @@ function renderCards() {
     const name = document.createElement("span"); name.className = "name"; name.textContent = sig.label;
     const lvl = document.createElement("span"); lvl.className = `badge ${levelOf(sig)}`; lvl.textContent = levelText(sig);
     h.append(swatchEl(sig.key), name, lvl);
-    const ex = document.createElement("p"); ex.textContent = sig.explanation;
+    const ex = document.createElement("p"); ex.textContent = curly(sig.explanation);
     card.append(h, ex);
     if (sig.level !== "low" && sig.advice) {
       const adv = document.createElement("p"); adv.className = "advice";
       const b = document.createElement("b"); b.textContent = "Try: ";
-      adv.append(b, sig.advice);
+      adv.append(b, curly(sig.advice));
       card.appendChild(adv);
     }
     if (sig.key === "transitions") {
       const ln = document.createElement("p"); ln.className = "listnote";
-      ln.textContent = "The built-in list is short on purpose. The command-line version adds your own phrases with --phrases.";
+      const n = phraseList().length;
+      ln.textContent = n
+        ? `Includes ${n === 1 ? "1 phrase" : `${n} phrases`} of your own. The built-in list is short on purpose.`
+        : "The built-in list is short on purpose. Add your own under the text box (or with \u2011\u2011phrases on the command line).";
       card.appendChild(ln);
     }
     if (sig.spans.length) {
@@ -528,16 +664,20 @@ function renderCards() {
 
 $("analyze").onclick = run;
 $("edit").onclick = showEditor;
-input.addEventListener("input", updateCount);
+input.addEventListener("input", () => {
+  updateCount(); markStale();
+  document.querySelectorAll(".sample[aria-current]").forEach((x) => x.removeAttribute("aria-current"));
+});
+$("phrases").addEventListener("input", () => { updatePhraseCount(); markStale(); });
 document.addEventListener("click", (e) => {
   const box = $("selected");
   if (box.style.display === "block" && !box.contains(e.target) && !e.target.closest("mark")) {
     box.style.display = "none";
-    annotated.querySelectorAll("mark.selected").forEach((x) => x.classList.remove("selected"));
+    clearSelection();
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("selected").style.display === "block") $("selected").style.display = "none";
+  if (e.key === "Escape" && $("selected").style.display === "block") { $("selected").style.display = "none"; clearSelection(); }
 });
 renderGuide();
 loadHealth().then(loadSamples);
