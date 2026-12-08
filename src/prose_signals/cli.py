@@ -490,7 +490,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.sample:
             info = sample_info(args.sample)
             label = "HUMAN-WRITTEN" if info.kind == "human" else "MODEL OUTPUT"
-            sys.stdout.write(_wrap(f"Sample {info.name} ({label}). {info.source}", 100, indent=""))
+            banner = f"Sample {info.name} ({label}). {info.source}"
+            sys.stdout.write(
+                textwrap.fill(banner, 100, break_long_words=False, break_on_hyphens=False) + "\n"
+            )
             sys.stdout.write("\n")
         # https://no-color.org: any non-empty NO_COLOR turns color off.
         color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")

@@ -55,17 +55,14 @@ def _catalog() -> dict[str, Any]:
 
 
 def _human(entry: dict[str, Any]) -> SampleInfo:
-    dated = entry["published"][:4].isdigit()
-    when = f"published {entry['published']}" if dated else "undated page"
-    if entry.get("post_2022_possible"):
-        when += ", may have been revised after 2022"
+    when = entry.get("date_label") or f"Published {entry['published']}"
     return SampleInfo(
         name=entry["name"],
         kind="human",
         pair=entry["name"],
         title=f"{entry['topic']}: human ({entry['short_credit']})",
         description=f"Human-written. {entry['genre']}: {entry['title']}.",
-        source=f"{entry['credit']} {when.capitalize()}. Source: {entry['url']}",
+        source=f"{entry['credit']} {when}. Source: {entry['url']}",
         meta=dict(entry),
     )
 
