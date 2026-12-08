@@ -17,7 +17,8 @@ def test_check_file_with_highlight(tmp_path, capsys: pytest.CaptureFixture[str])
     assert main(["check", str(f), "--highlight", "--no-color"]) == 0
     out = capsys.readouterr().out
     assert "Stock transitions" in out
-    assert "[[Furthermore]]" in out
+    assert "[[Furthermore]]{T}" in out
+    assert "T = Stock transitions" in out
 
 
 def test_missing_file(capsys: pytest.CaptureFixture[str]) -> None:
@@ -28,3 +29,40 @@ def test_missing_file(capsys: pytest.CaptureFixture[str]) -> None:
 def test_samples_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["samples"]) == 0
     assert "field-notes" in capsys.readouterr().out
+
+
+def test_non_utf8_file_gives_a_plain_message(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:
+    f = tmp_path / "latin1.txt"
+    f.write_bytes(b"Caf\xe9 is good. The caf\xe9 was closed.\n")
+    assert main(["check", str(f)]) == 1
+    assert "not UTF-8" in capsys.readouterr().err
+
+
+def test_phrases_file(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:
+    phrases = tmp_path / "house.txt"
+    phrases.write_text("# house list\nthrilled to share\n")
+    draft = tmp_path / "draft.txt"
+    draft.write_text("We are thrilled to share this. It ships today.")
+    assert main(["check", str(draft), "--json", "--phrases", str(phrases)]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["signals"][2]["details"]["counts"] == {"thrilled to share": 1}
+
+
+def test_short_text_says_so(capsys: pytest.CaptureFixture[str], tmp_path) -> None:
+    f = tmp_path / "hi.txt"
+    f.write_text("Hi.")
+    assert main(["check", str(f), "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert "Too short to judge" in out
+    assert "[ N/A  ]" in out
+
+
+def test_serve_reports_busy_port(capsys: pytest.CaptureFixture[str]) -> None:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen()
+        port = sock.getsockname()[1]
+        assert main(["serve", "--port", str(port)]) == 1
+    assert "already in use" in capsys.readouterr().err

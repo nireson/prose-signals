@@ -11,6 +11,13 @@ DESCRIPTIONS: dict[str, str] = {
 }
 
 
+TITLES: dict[str, str] = {
+    "field-notes": "Human field notes",
+    "stock-explainer": "Formulaic explainer",
+    "agency-memo": "Dry agency memo",
+}
+
+
 def list_samples() -> dict[str, str]:
     return dict(DESCRIPTIONS)
 

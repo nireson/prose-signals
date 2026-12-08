@@ -14,12 +14,25 @@ def test_index_serves_demo_page() -> None:
 
 
 def test_health() -> None:
-    assert client.get("/api/health").json()["status"] == "ok"
+    body = client.get("/api/health").json()
+    assert body["status"] == "ok"
+    assert body["max_chars"] == api.MAX_CHARS
+    assert isinstance(body["perplexity_available"], bool)
+
+
+def test_too_long_gives_plain_message_without_echo() -> None:
+    text = "word " * (api.MAX_CHARS // 5 + 10)
+    r = client.post("/api/analyze", json={"text": text})
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert isinstance(detail, str) and "characters" in detail
+    assert "word word" not in r.text
 
 
 def test_samples() -> None:
-    names = [s["name"] for s in client.get("/api/samples").json()]
-    assert "stock-explainer" in names
+    samples = client.get("/api/samples").json()
+    assert "stock-explainer" in [s["name"] for s in samples]
+    assert all(s["title"] for s in samples)
 
 
 def test_analyze() -> None:
