@@ -1,0 +1,15 @@
+# Brand-voice list for a small business: template phrasing that makes
+# newsletters and product pages sound like every other shop's.
+# One phrase per line. Matching ignores case and treats ' and ’ the same.
+# Use with:  prose-signals check newsletter.txt --phrases examples/brand-voice-phrases.txt
+# or paste the lines into "Add your own phrases" on the web page.
+thrilled to share
+excited to announce
+proud to unveil
+means the world
+our journey
+loved ones
+crafted with love
+elevate your
+cannot wait to
+we encourage you to

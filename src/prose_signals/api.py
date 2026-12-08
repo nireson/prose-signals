@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import __version__
 from .analyzer import analyze, perplexity_available
-from .samples import TITLES, list_samples, load_sample
+from .samples import TITLES, list_samples, load_sample, suggested_phrases
 from .signals.perplexity import PerplexityUnavailableError
 
 MAX_CHARS = int(os.environ.get("PROSE_SIGNALS_MAX_CHARS", "50000"))
@@ -103,9 +103,15 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/api/samples")
-def samples() -> list[dict[str, str]]:
+def samples() -> list[dict[str, Any]]:
     return [
-        {"name": name, "title": TITLES[name], "description": desc, "text": load_sample(name)}
+        {
+            "name": name,
+            "title": TITLES[name],
+            "description": desc,
+            "text": load_sample(name),
+            "phrases": suggested_phrases(name),
+        }
         for name, desc in list_samples().items()
     ]
 

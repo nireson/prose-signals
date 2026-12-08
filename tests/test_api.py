@@ -83,3 +83,24 @@ def test_length_message_rounds_the_word_count() -> None:
     r = client.post("/api/analyze", json={"text": "x" * (api.MAX_CHARS + 1)})
     if api.MAX_CHARS == 50000:
         assert "about 8,000 words" in r.json()["detail"]
+
+
+def test_bakery_sample_ships_its_phrase_list_and_it_changes_the_result() -> None:
+    from pathlib import Path
+
+    samples = {s["name"]: s for s in client.get("/api/samples").json()}
+    bakery = samples["bakery-newsletter"]
+    assert "thrilled to share" in bakery["phrases"]
+    assert samples["field-notes"]["phrases"] == []
+    # The packaged list is a copy of the one in examples/.
+    example = Path(__file__).parent.parent / "examples" / "brand-voice-phrases.txt"
+    packaged = Path(__file__).parent.parent / "src/prose_signals/samples/brand-voice-phrases.txt"
+    assert example.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
+
+    def stock(extra: list[str]) -> str:
+        body = {"text": bakery["text"], "extra_phrases": extra}
+        data = client.post("/api/analyze", json=body).json()
+        return next(s["level"] for s in data["signals"] if s["key"] == "transitions")
+
+    assert stock([]) == "low"
+    assert stock(bakery["phrases"]) == "high"

@@ -26,6 +26,24 @@
     --transitions: #b35f00;  --transitions-tint: #fbdcb2;
     --passive: #2f7d3a;
     --perplexity: #b23a2e;
+    /* A cool shade for "this passage is selected", so the warm signal tints stay readable. */
+    --select: #e6ecf5;
+    --focus: #1d5fbf;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #1b1a18; --sheet: #23211e; --ink: #ece7dc; --muted: #a8a092; --rule: #3a362f;
+      --low: #6fbf7f; --medium: #e0a840; --high: #ef7a70; --na: #9a9387;
+      --burstiness: #6ea4e8;  --burstiness-tint: #1f2f45;
+      --openers: #b48ee6;     --openers-tint: #3e2c57;
+      --transitions: #e89a4a; --transitions-tint: #5a3b12;
+      --passive: #6cc27a;
+      --perplexity: #ef7a70;
+      --select: #2c3340;
+      --focus: #7fb0ff;
+      color-scheme: dark;
+    }
   }
   * { box-sizing: border-box; }
   body {
@@ -33,7 +51,7 @@
     font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
   a { color: inherit; }
-  :focus-visible { outline: 3px solid #1d5fbf; outline-offset: 2px; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
   header { padding: 26px 32px 18px; border-bottom: 1px solid var(--rule); }
   header h1 { margin: 0; font: 700 32px/1.1 Georgia, "Times New Roman", serif; letter-spacing: -0.4px; }
@@ -101,10 +119,9 @@
   mark.f-burstiness { background: var(--burstiness-tint); }
   mark.f-openers { background: var(--openers-tint); box-shadow: inset 0 -2px var(--openers); }
   mark.f-transitions { background: var(--transitions-tint); }
-  mark:focus-visible { outline: 2px solid #1d5fbf; }
+  mark:focus-visible { outline: 2px solid var(--focus); }
   mark.r-only { cursor: pointer; }
-  mark.in-span:not(.f-transitions):not(.f-openers) { background-color: #ebe5d6; }
-  mark.selected { outline: 2px solid var(--ink); outline-offset: 1px; }
+  mark.in-span:not(.f-transitions):not(.f-openers) { background-color: var(--select); }
 
   .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
   button.action {
@@ -113,6 +130,10 @@
   }
   button.action.primary { background: var(--ink); color: var(--paper); }
   button.action:disabled { opacity: 0.5; cursor: progress; }
+  button.action[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+  #results.over .stale:not(.stale-note) { display: none; }
+  .try-list { font: inherit; font-size: 13px; margin-top: 6px; display: block; padding: 4px 10px; border: 1px solid var(--transitions); border-radius: 4px; background: var(--transitions-tint); color: var(--ink); cursor: pointer; }
+  .card.compact { padding: 8px 14px; }
   label.check { font-size: 14px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
   label.check.off { opacity: 0.7; }
   .count { font-size: 13px; color: var(--muted); margin-left: auto; }
@@ -198,7 +219,7 @@
     <textarea id="input" aria-label="Your draft" placeholder="Paste a few paragraphs of your own writing. Five sentences or more works best."></textarea>
     <div id="annotated" aria-live="polite"></div>
     <div class="toolbar">
-      <button class="action primary" id="analyze">Check this draft</button>
+      <button class="action primary" id="analyze" aria-describedby="count">Check this draft</button>
       <button class="action primary" id="edit" hidden>Edit text</button>
       <label class="check" id="ppl-label"><input type="checkbox" id="ppl"> <span id="ppl-text">Add perplexity (model-based)</span></label>
       <span class="count" id="count"></span>
@@ -222,7 +243,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const input = $("input"), annotated = $("annotated"), results = $("results");
-let lastReport = null, activeKey = null, health = { max_chars: 50000, perplexity_available: false };
+let lastReport = null, activeKey = null, currentSample = null, health = { max_chars: 50000, perplexity_available: false };
 
 // Narrow, word-level signals first: where passages overlap, the narrower one sets the fill.
 const SIGNALS = {
@@ -312,7 +333,7 @@ async function loadSamples() {
       b.onclick = () => {
         document.querySelectorAll(".sample").forEach((x) => x.removeAttribute("aria-current"));
         b.setAttribute("aria-current", "true");
-        input.value = s.text; run();
+        input.value = s.text; currentSample = s; run();
       };
       $("samples").appendChild(b);
     }
@@ -338,6 +359,8 @@ function updateCount() {
     : `${n.toLocaleString()} / ${max.toLocaleString()} characters`;
   $("count").classList.toggle("over", over);
   if (over) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+  if (over) $("analyze").setAttribute("aria-disabled", "true"); else $("analyze").removeAttribute("aria-disabled");
+  results.classList.toggle("over", over);
 }
 
 // Once the text changes after a check, the results describe text that's gone.
@@ -619,6 +642,19 @@ function renderCards() {
     cav.textContent = "A flag is a reason to reread, not proof. Careful human writing trips these signals too.";
     results.appendChild(cav);
   }
+  // A sample that comes with a phrase list offers it, to show what a house list adds.
+  if (currentSample && currentSample.phrases && currentSample.phrases.length && !phraseList().length) {
+    const offer = document.createElement("p"); offer.className = "notice";
+    offer.textContent = "The built-in phrase list is generic, so shop copy like this slips past it. ";
+    const b = document.createElement("button"); b.className = "try-list";
+    b.textContent = `Check again with a brand-voice list (${currentSample.phrases.length} phrases)`;
+    b.onclick = () => {
+      $("phrases").value = currentSample.phrases.join("\n");
+      $("phrases-box").open = true; updatePhraseCount(); run();
+    };
+    offer.appendChild(b);
+    results.appendChild(offer);
+  }
   for (const sig of ranked(r.signals)) {
     const card = document.createElement("div");
     const quiet = sig.measured === false || sig.level === "low";
@@ -632,15 +668,19 @@ function renderCards() {
     const name = document.createElement("span"); name.className = "name"; name.textContent = sig.label;
     const lvl = document.createElement("span"); lvl.className = `badge ${levelOf(sig)}`; lvl.textContent = levelText(sig);
     h.append(swatchEl(sig.key), name, lvl);
+    card.append(h);
+    // On a too-short text the notice above already says why; n/a cards stay one line.
+    const compact = r.too_short && sig.measured === false;
+    if (compact) card.classList.add("compact");
     const ex = document.createElement("p"); ex.textContent = curly(sig.explanation);
-    card.append(h, ex);
+    if (!compact) card.append(ex);
     if (sig.level !== "low" && sig.advice) {
       const adv = document.createElement("p"); adv.className = "advice";
       const b = document.createElement("b"); b.textContent = "Try: ";
       adv.append(b, curly(sig.advice));
       card.appendChild(adv);
     }
-    if (sig.key === "transitions") {
+    if (sig.key === "transitions" && !compact) {
       const ln = document.createElement("p"); ln.className = "listnote";
       const n = phraseList().length;
       ln.textContent = n
@@ -662,10 +702,12 @@ function renderCards() {
   }
 }
 
+// Over the limit the button looks disabled but still answers, with the plain limit message.
 $("analyze").onclick = run;
 $("edit").onclick = showEditor;
 input.addEventListener("input", () => {
   updateCount(); markStale();
+  currentSample = null;
   document.querySelectorAll(".sample[aria-current]").forEach((x) => x.removeAttribute("aria-current"));
 });
 $("phrases").addEventListener("input", () => { updatePhraseCount(); markStale(); });
