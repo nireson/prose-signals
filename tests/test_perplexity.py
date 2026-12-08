@@ -63,17 +63,79 @@ def test_openai_compat_response_parsing() -> None:
         perplexity.perplexity_from_completion({"choices": [{"text": ""}]})
 
 
-def test_openai_compat_scorer_sends_echo_request(monkeypatch) -> None:
-    seen = {}
+def _fake_server(monkeypatch, *, ollama: bool = False, echo: bool = True) -> list[dict]:
+    """Patch urlopen with a tiny vLLM- or Ollama-like server; returns the request log."""
+    seen: list[dict] = []
 
     def fake_urlopen(req, timeout):
-        seen["url"] = req.full_url
-        seen["body"] = json.loads(req.data)
-        payload = {"choices": [{"logprobs": {"token_logprobs": [None, -2.0, -2.0]}}]}
+        url = req if isinstance(req, str) else req.full_url
+        if url.endswith("/api/version"):
+            if ollama:
+                return io.BytesIO(b'{"version": "0.40.0"}')
+            raise perplexity.urllib.error.URLError(ConnectionRefusedError())
+        body = json.loads(req.data)
+        seen.append({"url": url, "body": body, "timeout": timeout})
+        prompt = body["prompt"]
+        n = len(prompt.split())
+        offsets = [0, *range(1, n), len(prompt)]  # one token per word, then one generated
+        payload = {
+            "choices": [
+                {
+                    "text": (prompt if echo else "") + " x",
+                    "logprobs": {
+                        "token_logprobs": [None] + [-2.0] * (n - 1) + [-9.0],
+                        "text_offset": offsets,
+                    },
+                }
+            ]
+        }
         return io.BytesIO(json.dumps(payload).encode())
 
     monkeypatch.setattr(perplexity.urllib.request, "urlopen", fake_urlopen)
+    return seen
+
+
+def test_openai_compat_scorer_sends_echo_request(monkeypatch) -> None:
+    seen = _fake_server(monkeypatch)
     scorer = perplexity.OpenAICompatScorer("http://localhost:9999/v1/", "tiny")
-    assert round(scorer("A sentence to score."), 3) == round(2.718281828**2, 3)
-    assert seen["url"] == "http://localhost:9999/v1/completions"
-    assert seen["body"]["echo"] is True and seen["body"]["max_tokens"] == 0
+    # The generated token (-9.0) is not part of the text and is left out.
+    assert round(scorer("A sentence to score here."), 3) == round(math.exp(2.0), 3)
+    assert len(seen) == 2  # one short probe, then the sentence
+    assert seen[0]["timeout"] < seen[1]["timeout"]
+    assert seen[1]["url"] == "http://localhost:9999/v1/completions"
+    assert seen[1]["body"]["echo"] is True and seen[1]["body"]["max_tokens"] == 1
+    scorer("Another sentence to score.")
+    assert len(seen) == 3  # the probe runs once
+
+
+def test_openai_compat_scorer_refuses_ollama_before_sending_text(monkeypatch) -> None:
+    seen = _fake_server(monkeypatch, ollama=True)
+    scorer = perplexity.OpenAICompatScorer("http://localhost:11434/v1", "qwen")
+    with pytest.raises(perplexity.PerplexityUnavailableError, match="is Ollama"):
+        scorer("A sentence to score here.")
+    assert seen == []
+
+
+def test_openai_compat_scorer_refuses_servers_without_echo(monkeypatch) -> None:
+    _fake_server(monkeypatch, echo=False)
+    scorer = perplexity.OpenAICompatScorer("http://localhost:9999/v1", "tiny")
+    with pytest.raises(perplexity.PerplexityUnavailableError, match="can't score existing text"):
+        scorer("A sentence to score here.")
+
+
+def test_openai_compat_scorer_config_errors_are_plain(monkeypatch) -> None:
+    with pytest.raises(perplexity.PerplexityUnavailableError, match="web address"):
+        perplexity.OpenAICompatScorer("notaurl", "x")
+    monkeypatch.delenv("PROSE_SIGNALS_PPL_MODEL", raising=False)
+    with pytest.raises(perplexity.PerplexityUnavailableError, match="PROSE_SIGNALS_PPL_MODEL"):
+        perplexity.OpenAICompatScorer("http://localhost:9999/v1")
+
+    def refused(req, timeout):
+        raise perplexity.urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+
+    monkeypatch.setattr(perplexity.urllib.request, "urlopen", refused)
+    scorer = perplexity.OpenAICompatScorer("http://localhost:9999/v1", "tiny")
+    with pytest.raises(perplexity.PerplexityUnavailableError) as info:
+        scorer("A sentence to score here.")
+    assert "nothing is listening at that address" in str(info.value)
+    assert "Errno" not in str(info.value)

@@ -13,7 +13,8 @@ This signal is optional. Two scorers ship with the package:
   endpoint with ``echo=true``. That needs a server that returns prompt
   log-probabilities (vLLM does). Ollama does not: its API only returns
   log-probabilities for newly generated tokens, so it cannot score existing
-  text this way, and the scorer says so instead of guessing.
+  text this way. The scorer recognizes Ollama before sending any text and
+  says so in one sentence; other servers get a single short probe first.
 
 Any callable that maps a string to a perplexity value can be passed as the
 scorer, which is how the tests run without a model.
@@ -29,6 +30,7 @@ import importlib.util
 import json
 import math
 import os
+import socket
 import statistics
 import urllib.error
 import urllib.request
@@ -108,26 +110,83 @@ class OpenAICompatScorer:
 
     Configure with arguments or the ``PROSE_SIGNALS_PPL_URL`` (for example
     ``http://localhost:8001/v1``) and ``PROSE_SIGNALS_PPL_MODEL`` environment
-    variables. Only the sentence being scored is sent, and nothing is generated.
+    variables. Only the sentence being scored is sent. Before the first sentence
+    the scorer checks, cheaply, that the server can do this at all: Ollama is
+    recognized and refused at once, and any other server gets one short probe.
     """
 
+    PROBE_TEXT = "The river rose two feet overnight and closed the road."
+
     def __init__(
-        self, base_url: str | None = None, model: str | None = None, timeout: float = 60.0
+        self,
+        base_url: str | None = None,
+        model: str | None = None,
+        timeout: float = 60.0,
+        probe_timeout: float = 15.0,
     ) -> None:
-        url = base_url or os.environ.get("PROSE_SIGNALS_PPL_URL", "")
+        url = (base_url or os.environ.get("PROSE_SIGNALS_PPL_URL", "")).strip()
         if not url:
             raise PerplexityUnavailableError(
                 "Set PROSE_SIGNALS_PPL_URL to an OpenAI-compatible /v1 endpoint."
             )
+        if not url.startswith(("http://", "https://")):
+            raise PerplexityUnavailableError(
+                f"PROSE_SIGNALS_PPL_URL should be a web address such as "
+                f"http://localhost:8001/v1, not {url!r}."
+            )
         self.base_url = url.rstrip("/")
-        self.model = model or os.environ.get("PROSE_SIGNALS_PPL_MODEL", "")
+        self.model = (model or os.environ.get("PROSE_SIGNALS_PPL_MODEL", "")).strip()
+        if not self.model:
+            raise PerplexityUnavailableError(
+                "Set PROSE_SIGNALS_PPL_MODEL to the model name the server expects."
+            )
         self.timeout = timeout
+        self.probe_timeout = probe_timeout
+        self._checked = False
 
-    def __call__(self, text: str) -> float:
+    def check(self) -> None:
+        """Fail fast, in plain words, if this server cannot score existing text."""
+        if self._is_ollama():
+            raise PerplexityUnavailableError(
+                f"The server at {self.base_url} is Ollama, which can't score existing text: "
+                "it returns no log-probabilities for the prompt. Use a server such as vLLM "
+                "for this signal, or leave it off."
+            )
+        data = self._post(self.PROBE_TEXT, self.probe_timeout)
+        if data.get("system_fingerprint") == "fp_ollama":
+            raise PerplexityUnavailableError(
+                f"The server at {self.base_url} is Ollama, which can't score existing text."
+            )
+        try:
+            echoed = data["choices"][0].get("text", "").startswith(self.PROBE_TEXT)
+        except (KeyError, IndexError, TypeError, AttributeError):
+            echoed = False
+        logprobs = _token_logprobs(data)
+        if not echoed or not logprobs or len(logprobs) < 5:
+            raise PerplexityUnavailableError(
+                f"The server at {self.base_url} answered, but it does not return "
+                "log-probabilities for the text it is sent (echo=true), so it can't score "
+                "existing text. vLLM can; Ollama can't."
+            )
+        self._checked = True
+
+    def _is_ollama(self) -> bool:
+        """Ollama answers GET /api/version at the server root; nothing is generated."""
+        root = self.base_url.removesuffix("/v1")
+        try:
+            with urllib.request.urlopen(f"{root}/api/version", timeout=3) as resp:
+                info = json.load(resp)
+        except Exception:  # any failure just means "not Ollama"
+            return False
+        return isinstance(info, dict) and "version" in info and len(info) <= 2
+
+    def _post(self, text: str, timeout: float) -> dict[str, Any]:
         body = {
             "model": self.model,
             "prompt": text,
-            "max_tokens": 0,
+            # Some servers reject 0. One token is the least that is always accepted;
+            # it is generated after the prompt and ignored.
+            "max_tokens": 1,
             "echo": True,
             "logprobs": 0,
             "temperature": 0,
@@ -138,30 +197,73 @@ class OpenAICompatScorer:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.load(resp)
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except urllib.error.HTTPError as exc:
             raise PerplexityUnavailableError(
-                f"Could not reach the perplexity server at {self.base_url}: {exc}"
+                f"The perplexity server at {self.base_url} refused the request "
+                f"(HTTP {exc.code}). Check PROSE_SIGNALS_PPL_MODEL ({self.model!r})."
             ) from exc
-        return perplexity_from_completion(data)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise PerplexityUnavailableError(
+                f"Could not use the perplexity server at {self.base_url}: "
+                f"{_plain_reason(exc, timeout)}."
+            ) from exc
+        if not isinstance(data, dict):
+            raise PerplexityUnavailableError(
+                f"The server at {self.base_url} did not answer like an OpenAI-style API."
+            )
+        return data
+
+    def __call__(self, text: str) -> float:
+        if not self._checked:
+            self.check()
+        return perplexity_from_completion(self._post(text, self.timeout), text)
 
 
-def perplexity_from_completion(data: dict[str, Any]) -> float:
+def _plain_reason(exc: BaseException, timeout: float) -> str:
+    reason: object = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, ConnectionRefusedError):
+        return "nothing is listening at that address"
+    if isinstance(reason, socket.gaierror):
+        return "that host name could not be found"
+    if isinstance(reason, TimeoutError | socket.timeout):
+        return f"it did not answer within {timeout:.0f} seconds"
+    if isinstance(reason, json.JSONDecodeError):
+        return "the reply was not JSON"
+    if isinstance(reason, ValueError):
+        return "that address is not a usable URL"
+    return str(reason)
+
+
+def _token_logprobs(data: dict[str, Any]) -> list[Any] | None:
+    try:
+        return data["choices"][0]["logprobs"]["token_logprobs"]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def perplexity_from_completion(data: dict[str, Any], prompt: str | None = None) -> float:
     """Turn an echoed ``/v1/completions`` response into a perplexity.
 
-    The first token has no context, so its log-probability is null and skipped.
+    The first token has no context, so its log-probability is null and skipped,
+    When ``prompt`` is given and the reply has ``text_offset``, tokens generated
+    after the prompt are left out too.
     """
-    try:
-        logprobs = data["choices"][0]["logprobs"]["token_logprobs"]
-    except (KeyError, IndexError, TypeError):
-        logprobs = None
+    logprobs = _token_logprobs(data)
     if not logprobs:
         raise PerplexityUnavailableError(
             "The server did not return log-probabilities for the prompt tokens. "
             "Perplexity needs a server that supports echo=true with logprobs "
             "(vLLM does; Ollama does not)."
         )
+    if prompt is not None:
+        try:
+            offsets = data["choices"][0]["logprobs"]["text_offset"]
+        except (KeyError, IndexError, TypeError):
+            offsets = None
+        if offsets and len(offsets) == len(logprobs):
+            logprobs = [lp for lp, off in zip(logprobs, offsets, strict=True) if off < len(prompt)]
     values = [lp for lp in logprobs if lp is not None]
     if not values:
         return float("nan")
