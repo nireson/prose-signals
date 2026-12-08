@@ -6,7 +6,7 @@
 <title>prose-signals: what AI detectors notice in your draft</title>
 <meta name="description" content="Paste a draft and see the patterns AI-text detectors look for, highlighted where they occur. Nothing is rewritten and nothing is stored.">
 <meta property="og:title" content="prose-signals: what AI detectors notice in your draft">
-<meta property="og:description" content="Highlights flat rhythm, repetitive openers, stock phrases and heavy passive voice in a draft, with a plain note on each. Nothing is rewritten.">
+<meta property="og:description" content="Highlights flat rhythm, repeated openers, stock phrases and heavy passive voice in a draft, with a plain note on each. Nothing is rewritten.">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231f1d1a'/%3E%3Crect x='6' y='8' width='20' height='4' rx='1' fill='%23fbdcb2'/%3E%3Crect x='6' y='15' width='14' height='4' rx='1' fill='%23dce8f7'/%3E%3Crect x='6' y='22' width='17' height='4' rx='1' fill='%23e2cbf7'/%3E%3C/svg%3E">
 <style>
@@ -61,11 +61,16 @@
   textarea { resize: vertical; }
   #annotated { white-space: pre-wrap; display: none; }
 
-  .legend { display: none; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .legend { display: none; flex-wrap: wrap; gap: 5px; margin: 0 0 10px; }
+  .legend .swatch { width: 16px; }
+  @media (max-width: 860px) {
+    .legend.on { display: grid !important; grid-template-columns: 1fr 1fr; }
+    .legend .chip { width: 100%; }
+  }
   .chip {
-    font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 7px;
+    font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;
     border: 1px solid var(--rule); background: var(--sheet); color: var(--ink);
-    padding: 4px 10px 4px 8px; border-radius: 999px; cursor: pointer;
+    padding: 4px 9px 4px 7px; border-radius: 999px; cursor: pointer; white-space: nowrap;
   }
   .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
   .chip .lvl { font-weight: 600; }
@@ -74,6 +79,7 @@
   .swatch.line { background: transparent; border-bottom: 3px solid; height: 10px; }
 
   mark { color: inherit; background: transparent; border-radius: 2px; padding: 1px 0; cursor: pointer; }
+  mark { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   mark.f-burstiness { background: var(--burstiness-tint); }
   mark.f-openers { background: var(--openers-tint); box-shadow: inset 0 -2px var(--openers); }
   mark.f-transitions { background: var(--transitions-tint); }
@@ -92,8 +98,10 @@
   .count { font-size: 13px; color: var(--muted); margin-left: auto; }
   .error { color: var(--high); font-size: 15px; margin-top: 10px; }
 
-  aside { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; }
-  @media (max-width: 860px) { aside { position: static; max-height: none; overflow: visible; } }
+  aside { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; scroll-padding-top: 12px; }
+  /* A fade at the bottom says "more below" when the results column scrolls. */
+  aside.more { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); }
+  @media (max-width: 860px) { aside { position: static; max-height: none; overflow: visible; } aside.more { -webkit-mask-image: none; mask-image: none; } }
 
   .headline { margin: 0 0 4px; font: 700 20px/1.3 Georgia, serif; }
   .meta { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
@@ -124,6 +132,9 @@
   .card .foot { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
   .badge { font-size: 12.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1.5px solid currentColor; }
   .badge.low { color: var(--low); } .badge.medium { color: var(--medium); } .badge.high { color: var(--high); } .badge.na { color: var(--na); font-weight: 600; }
+  .badge.early { color: var(--na); font-weight: 600; border-style: dashed; }
+  .card.early { border-left-color: var(--rule); }
+  .card .listnote { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
 
   #summary { display: none; }
   @media (max-width: 860px) {
@@ -131,6 +142,8 @@
     body.has-report .samples .intro, body.has-report .sample span { display: none; }
     body.has-report .sample { flex: 1 1 auto; padding: 6px 10px; }
     .chip { font-size: 12.5px; padding: 3px 9px 3px 7px; }
+    /* The verdict bar above the text already carries the headline. */
+    body.has-report #verdict { display: none; }
   }
   @media (max-width: 860px) {
     #summary.on { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 10px; padding: 10px 12px; background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid var(--ink); border-radius: 4px; }
@@ -187,11 +200,11 @@ let lastReport = null, activeKey = null, health = { max_chars: 50000, perplexity
 
 // Narrow, word-level signals first: where passages overlap, the narrower one sets the fill.
 const SIGNALS = {
-  transitions: { label: "Stock phrases",     style: "fill", about: "Stock connectors, filler and inflated words such as “furthermore”, “it’s worth noting” and “delve”." },
-  openers:     { label: "Sentence openers",  style: "fill", about: "Sentences that keep starting the same way, or with the same word." },
-  passive:     { label: "Passive voice",     style: "line", about: "Sentences where the action is done to the subject (“was cut”)." },
-  perplexity:  { label: "Perplexity",        style: "line", about: "Sentences a language model finds very easy to predict." },
-  burstiness:  { label: "Sentence rhythm",   style: "fill", about: "Stretches where every sentence is about the same length." },
+  transitions: { label: "Stock phrases",     short: "Stock phrases", style: "fill", about: "Stock connectors, filler and inflated words such as “furthermore”, “it’s worth noting” and “delve”." },
+  openers:     { label: "Sentence openers",  short: "Openers", style: "fill", about: "Sentences that keep starting the same way, or with the same word." },
+  passive:     { label: "Passive voice",     short: "Passive", style: "line", about: "Sentences where the action is done to the subject (“was cut”)." },
+  perplexity:  { label: "Perplexity",        short: "Perplexity", style: "line", about: "Sentences a language model finds very easy to predict." },
+  burstiness:  { label: "Sentence rhythm",   short: "Rhythm", style: "fill", about: "Stretches where every sentence is about the same length." },
 };
 const ORDER = Object.keys(SIGNALS);
 const FILLS = ORDER.filter((k) => SIGNALS[k].style === "fill");
@@ -206,8 +219,13 @@ function swatchEl(key) {
   return s;
 }
 
-function levelOf(sig) { return sig.measured === false ? "na" : sig.level; }
-function levelText(sig) { return sig.measured === false ? "not enough text" : sig.level; }
+// On a too-short text, anything that fired is an early read: never a red "high".
+function levelOf(sig) {
+  if (sig.measured === false) return "na";
+  if (lastReport && lastReport.too_short) return "early";
+  return sig.level;
+}
+function levelText(sig) { return { na: "n/a", early: "early read" }[levelOf(sig)] || sig.level; }
 
 function renderGuide() {
   const wrap = document.createElement("div");
@@ -221,6 +239,10 @@ function renderGuide() {
     dl.append(dt, dd);
   }
   wrap.appendChild(dl);
+  const note = document.createElement("p");
+  note.textContent = "The stock-phrase list is short on purpose, so a clean result is not a clean bill. The command-line version takes your own list (a house style guide, say) with --phrases.";
+  note.style.marginTop = "14px";
+  wrap.appendChild(note);
   results.replaceChildren(wrap);
 }
 
@@ -260,7 +282,7 @@ async function loadSamples() {
 }
 
 function showEditor() {
-  input.style.display = "block"; annotated.style.display = "none"; $("legend").style.display = "none";
+  input.style.display = "block"; annotated.style.display = "none"; $("legend").style.display = "none"; $("legend").classList.remove("on");
   $("summary").className = "";
   document.body.classList.remove("has-report");
   $("edit").hidden = true; $("analyze").hidden = false; $("selected").style.display = "none";
@@ -295,7 +317,7 @@ async function run() {
     lastReport = data;
     document.body.classList.add("has-report");
     renderAll();
-    input.style.display = "none"; annotated.style.display = "block"; $("legend").style.display = "flex";
+    input.style.display = "none"; annotated.style.display = "block"; $("legend").style.display = "flex"; $("legend").classList.add("on");
     $("edit").hidden = false; $("analyze").hidden = true; $("count").textContent = "";
   } catch (e) {
     $("error").textContent = e.message === "Failed to fetch" ? "Could not reach the server. Is prose-signals serve still running?" : e.message;
@@ -305,7 +327,16 @@ async function run() {
   }
 }
 
-function renderAll() { renderText(); renderLegend(); renderCards(); renderSummary(); }
+function renderAll() { renderText(); renderLegend(); renderCards(); renderSummary(); updateFade(); }
+
+const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const aside = $("results-col");
+function updateFade() {
+  const more = aside.scrollHeight - aside.scrollTop - aside.clientHeight > 4;
+  aside.classList.toggle("more", more);
+}
+aside.addEventListener("scroll", updateFade);
+window.addEventListener("resize", updateFade);
 
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 function counts(r) { return `${plural(r.word_count, "word")}, ${plural(r.sentence_count, "sentence")}`; }
@@ -322,7 +353,7 @@ function renderSummary() {
   box.replaceChildren();
   const t = document.createElement("strong"); t.textContent = headline(lastReport);
   const c = document.createElement("span"); c.textContent = counts(lastReport);
-  const a = document.createElement("a"); a.href = "#verdict"; a.textContent = "What the colors mean ↓";
+  const a = document.createElement("a"); a.href = "#results-col"; a.textContent = "What the colors mean ↓";
   box.append(t, c, a);
   box.className = "on";
 }
@@ -331,6 +362,16 @@ function setActive(key) {
   activeKey = activeKey === key ? null : key;
   $("selected").style.display = "none";
   renderAll();
+  if (!activeKey) return;
+  // Bring the first matching passage into view, so a filter never leaves a screen of plain text.
+  const behavior = reduceMotion() ? "auto" : "smooth";
+  const first = annotated.querySelector("mark");
+  if (first) {
+    const r = first.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) first.scrollIntoView({ block: "center", behavior });
+  }
+  const card = results.querySelector(`.card[data-key="${CSS.escape(activeKey)}"]`);
+  if (card && window.matchMedia("(min-width: 861px)").matches) card.scrollIntoView({ block: "nearest", behavior });
 }
 
 function notesFor(seg) {
@@ -356,7 +397,8 @@ function renderText() {
     if (fill) m.classList.add(`f-${fill}`);
     const lines = LINES.filter((k) => keys.includes(k));
     const shadows = lines.map((k, j) => `inset 0 -${3 * (j + 1)}px var(--${k})`);
-    if (fill === "openers") shadows.push("inset 0 -2px var(--openers)");
+    // The openers rule would sit on top of a passive underline; the purple fill is enough there.
+    if (fill === "openers" && !lines.length) shadows.push("inset 0 -2px var(--openers)");
     if (shadows.length) m.style.boxShadow = shadows.join(", ");
     const notes = notesFor(seg);
     m.setAttribute("aria-label", `${seg.text.trim().slice(0, 60)}. Flagged: ${notes.map((n) => n.sig.label).join(", ")}`);
@@ -393,6 +435,14 @@ function select(markEl, seg) {
   const left = Math.max(0, Math.min(r.left - hostRect.left, hostRect.width - box.offsetWidth));
   box.style.left = `${left}px`;
   box.style.top = `${r.bottom - hostRect.top + 8}px`;
+  if (window.matchMedia("(max-width: 860px)").matches) return;
+  // Near the bottom of the window, open above the passage instead; if neither fits, scroll.
+  const below = box.getBoundingClientRect();
+  if (below.bottom > window.innerHeight - 8) {
+    const top = rects[0] || r;
+    if (top.top - box.offsetHeight - 8 >= 0) box.style.top = `${top.top - hostRect.top - box.offsetHeight - 8}px`;
+    else box.scrollIntoView({ block: "nearest", behavior: reduceMotion() ? "auto" : "smooth" });
+  }
 }
 
 function renderLegend() {
@@ -403,9 +453,10 @@ function renderLegend() {
     c.className = "chip";
     c.setAttribute("aria-pressed", String(activeKey === sig.key));
     c.title = activeKey === sig.key ? "Show all signals again" : `Show only ${sig.label.toLowerCase()}`;
-    const name = document.createElement("span"); name.textContent = SIGNALS[sig.key]?.label || sig.label;
+    const name = document.createElement("span"); name.textContent = SIGNALS[sig.key]?.short || sig.label;
     const lvl = document.createElement("span"); lvl.className = `lvl badge ${levelOf(sig)}`; lvl.style.border = "0"; lvl.style.padding = "0";
-    lvl.textContent = levelOf(sig) === "na" ? "n/a" : sig.level;
+    lvl.textContent = { na: "n/a", early: "early" }[levelOf(sig)] || sig.level;
+    if (levelOf(sig) === "na") c.title += " (not enough text to measure)";
     c.append(swatchEl(sig.key), name, lvl);
     c.onclick = () => setActive(sig.key);
     legend.appendChild(c);
@@ -426,7 +477,7 @@ function renderCards() {
   results.append(head, meta);
   if (r.too_short) {
     const n = document.createElement("p"); n.className = "notice";
-    n.textContent = "Every signal needs at least 5 sentences and about 80 words before its numbers mean much. Anything highlighted is an early read, and “not enough text” means nothing showed up yet. Paste a longer passage for a fair read.";
+    n.textContent = "Every signal needs at least 5 sentences and about 80 words before its numbers mean much. Anything highlighted is an early read, and n/a means nothing showed up yet. Paste a longer passage for a fair read.";
     results.appendChild(n);
   } else {
     const cav = document.createElement("p"); cav.className = "caveat";
@@ -438,7 +489,7 @@ function renderCards() {
   for (const sig of sorted) {
     const card = document.createElement("div");
     const quiet = sig.measured === false || sig.level === "low";
-    card.className = quiet ? "card quiet" : "card";
+    card.className = quiet ? "card quiet" : levelOf(sig) === "early" ? "card early" : "card";
     card.dataset.key = sig.key;
     card.setAttribute("role", "button");
     card.tabIndex = 0;
@@ -455,6 +506,11 @@ function renderCards() {
       const b = document.createElement("b"); b.textContent = "Try: ";
       adv.append(b, sig.advice);
       card.appendChild(adv);
+    }
+    if (sig.key === "transitions") {
+      const ln = document.createElement("p"); ln.className = "listnote";
+      ln.textContent = "The built-in list is short on purpose. The command-line version adds your own phrases with --phrases.";
+      card.appendChild(ln);
     }
     if (sig.spans.length) {
       const foot = document.createElement("p"); foot.className = "foot";

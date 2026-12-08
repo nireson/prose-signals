@@ -7,7 +7,7 @@ from importlib import resources
 DESCRIPTIONS: dict[str, str] = {
     "field-notes": "A reporter's notes from a flooded town: uneven, specific, human rhythm.",
     "stock-explainer": "A deliberately formulaic explainer that trips most signals.",
-    "agency-memo": "A dry institutional memo: human, but heavy on passives and repetitive openers.",
+    "agency-memo": "A dry institutional memo: human, but heavy on passive voice.",
 }
 
 
