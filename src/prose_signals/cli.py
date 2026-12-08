@@ -23,7 +23,7 @@ from typing import TextIO
 
 from . import __version__
 from .analyzer import analyze
-from .models import Report
+from .models import Report, SignalResult
 from .samples import list_samples, load_sample
 from .signals.perplexity import PerplexityUnavailableError
 from .signals.transitions import load_phrase_file
@@ -87,12 +87,10 @@ def render_report(
             + "\n"
         )
     else:
-        w(verdict(report) + "\n\n")
+        w(_wrap(verdict(report), width, indent="") + "\n")
 
-    for sig in report.signals:
-        level = sig.level if sig.measured else "n/a"
-        if report.too_short and sig.measured:
-            level = "early"  # fired, but on too little text to call it medium or high
+    for sig in ordered(report):
+        level = _shown_level(report, sig)
         tag = _style(f"[{level.upper():^6}]", _LEVEL_STYLE[level], color)
         w(f"{tag} {sig.label}\n")
         w(_wrap(sig.explanation, width))
@@ -116,18 +114,34 @@ def render_report(
             sep = " " if visible <= width else "\n  "
             w(f"Highlighted text. Key:{sep}{legend}\n\n")
         else:
-            legend = ", ".join(f"{_SIGNAL_TAG[s.key]} = {s.label}" for s in present)
-            w(
-                _wrap(
-                    "Highlighted text. Words and phrases are wrapped in [[ ]], longer passages "
-                    f"in << >>, each followed by its signal letters ({legend}):",
-                    width,
-                    indent="",
-                )
-                + "\n"
+            # Non-breaking spaces keep "[[ ]]" and "<< >>" whole when the line wraps.
+            legend = ", ".join(f"{_SIGNAL_TAG[s.key]}\u00a0=\u00a0{s.label}" for s in present)
+            line = _wrap(
+                "Highlighted text. Words and phrases are wrapped in [[\u00a0]], longer "
+                f"passages in <<\u00a0>>, each followed by its signal letters ({legend}):",
+                width,
+                indent="",
             )
+            w(line.replace("\u00a0", " ") + "\n")
         w(highlight_text(report, color=color, width=width))
         w("\n")
+
+
+# Same order as the web page's cards: what fired first, not-measured last.
+_LEVEL_ORDER = {"high": 0, "medium": 1, "early": 2, "low": 3, "n/a": 4}
+
+
+def _shown_level(report: Report, sig: SignalResult) -> str:
+    if not sig.measured:
+        return "n/a"
+    if report.too_short:
+        return "early"  # fired, but on too little text to call it medium or high
+    return sig.level
+
+
+def ordered(report: Report) -> list[SignalResult]:
+    """Signals sorted by level (stable, so ties keep the usual order)."""
+    return sorted(report.signals, key=lambda s: _LEVEL_ORDER[_shown_level(report, s)])
 
 
 def _line_breaks(text: str, width: int) -> str:
@@ -249,10 +263,12 @@ def counts_line(report: Report) -> str:
 def verdict(report: Report) -> str:
     """The same headline the web page uses."""
     measured = [s for s in report.signals if s.measured]
-    n = len(report.elevated)
-    if not n:
+    up = [s for s in ordered(report) if s.level != "low"]
+    if not up:
         return "No signal stands out"
-    return f"{n} of {len(measured)} signals {'stands' if n == 1 else 'stand'} out"
+    n = len(up)
+    names = ", ".join(s.label for s in up)
+    return f"{n} of {len(measured)} signals {'stands' if n == 1 else 'stand'} out: {names}"
 
 
 def _plural(n: int, noun: str) -> str:
@@ -298,9 +314,18 @@ def _build_parser() -> argparse.ArgumentParser:
     src.add_argument("file", nargs="?", help="Path to a text file, or - for stdin.")
     src.add_argument("--sample", choices=sorted(list_samples()), help="Use a bundled sample.")
     check.add_argument("--json", action="store_true", help="Print the full report as JSON.")
-    check.add_argument("--highlight", action="store_true", help="Print the text with flags.")
     check.add_argument(
-        "--perplexity", action="store_true", help="Add GPT-2 perplexity (needs the extra)."
+        "--highlight",
+        action="store_true",
+        help="Also print the text with each signal's passages marked.",
+    )
+    check.add_argument(
+        "--perplexity",
+        action="store_true",
+        help=(
+            "Add GPT-2 perplexity (install with: uv sync --extra perplexity). If it can't "
+            "run, the report still prints and the exit status is 1."
+        ),
     )
     check.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     check.add_argument(
@@ -313,15 +338,18 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["medium", "high"],
         help=(
             f"Exit with status {EXIT_FLAGGED} when any measured signal reaches this level, "
-            "for scripts and CI. The report still prints."
+            "for scripts and CI. The report still prints. This takes precedence over "
+            "status 1 for a skipped perplexity check (the skip note goes to stderr)."
         ),
     )
 
     sub.add_parser("samples", help="List bundled sample texts.")
 
     serve = sub.add_parser("serve", help="Run the API and web demo (needs the api extra).")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument(
+        "--host", default="127.0.0.1", help="Address to listen on (default 127.0.0.1)."
+    )
+    serve.add_argument("--port", type=int, default=8000, help="Port (default 8000).")
     return parser
 
 

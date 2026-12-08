@@ -184,3 +184,19 @@ def test_counts_explain_left_out_headings(tmp_path, capsys) -> None:
     f.write_text("## Plan\n\nWe met. We talked.\n\n- First item here.\n- Second item here.\n")
     main(["check", str(f), "--no-color"])
     assert "4 sentences (2 in running prose;" in capsys.readouterr().out
+
+
+def test_blocks_sorted_by_level_and_verdict_names_them(capsys) -> None:
+    assert main(["check", "--sample", "agency-memo", "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert "1 of 4 signals stands out: Passive voice" in out
+    # The only signal that fired prints first, as on the web page.
+    assert out.index("[ HIGH ] Passive voice") < out.index("Sentence rhythm")
+
+
+def test_plain_legend_keeps_tag_pairs_together(capsys, monkeypatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    main(["check", "--sample", "stock-explainer", "--no-color", "--highlight"])
+    out = capsys.readouterr().out
+    assert "<< >>" in out and "[[ ]]" in out
+    assert " " not in out

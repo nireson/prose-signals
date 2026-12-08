@@ -67,6 +67,16 @@ def generate(host: str, model: str, prompt: str) -> str:
         return json.load(resp)["message"]["content"].strip()
 
 
+# Short names for the per-file lines, matching the labels in the table.
+SHORT = {
+    "burstiness": "rhythm",
+    "openers": "openers",
+    "transitions": "stock phrases",
+    "passive": "passive",
+    "perplexity": "perplexity",
+}
+
+
 class Tally:
     """Counts how often each signal is elevated across a group of texts."""
 
@@ -84,7 +94,7 @@ class Tally:
             self.labels[sig.key] = sig.label
             if sig.level != "low":
                 self.elevated[sig.key] += 1
-            levels.append(f"{sig.key}={sig.level}")
+            levels.append(f"{SHORT.get(sig.key, sig.key)}={sig.level}")
             if sig.key == "transitions":
                 self.phrases.update(sig.details["counts"])
             if sig.key == "burstiness" and sig.measured:
