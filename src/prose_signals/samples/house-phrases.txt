@@ -1,0 +1,18 @@
+# Example house list for a small team's business copy: jargon the team has agreed
+# to cut from guides, proposals and web pages. Replace it with your own.
+# One phrase per line. Matching ignores case and treats ' and ’ the same.
+# Use with:  prose-signals check page.txt --phrases examples/house-phrases.txt
+# or paste the lines into "Add your own phrases" on the web page.
+roadmap
+blueprint
+actionable
+well-crafted
+comprehensive
+landscape
+unique value proposition
+game changer
+best-in-class
+synergy
+deep dive
+pain point
+stakeholders

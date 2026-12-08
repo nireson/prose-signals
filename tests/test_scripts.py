@@ -1,0 +1,70 @@
+"""Offline tests for the sample scripts (no network, no Ollama)."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+SCRIPTS = Path(__file__).parent.parent / "scripts"
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+fetch = _load("fetch_samples")
+drafts = _load("make_model_drafts")
+
+
+def test_shipped_hashes_check_offline(capsys) -> None:
+    assert fetch.main(["--offline"]) == 0
+    assert "all shipped sample files match" in capsys.readouterr().out
+
+
+def test_every_human_sample_has_a_recipe() -> None:
+    import json
+
+    catalog = json.loads((fetch.SAMPLES / "catalog.json").read_text(encoding="utf-8"))
+    assert {e["name"] for e in catalog["pairs"]} == set(fetch.RECIPES)
+
+
+def test_gutenberg_excerpt_handles_wrapped_markers() -> None:
+    book = (
+        "Header text.\r\n\r\nThe frightful West Indian\r\nhurricane came. It was\r\nbad.\r\n"
+        "\r\n[Illustration]\r\n\r\nThe end of\r\nit all.\r\n\r\nMore."
+    )
+    got = fetch.gutenberg_excerpt(book, "The frightful West Indian hurricane", "end of it all.")
+    assert got == "The frightful West Indian hurricane came. It was bad.\n\nThe end of it all.\n"
+
+
+def test_norm_ignores_typography() -> None:
+    assert fetch.norm("It’s “fine” — really") == fetch.norm('It\'s "fine" - really')
+
+
+def test_wayback_urls_use_the_raw_snapshot() -> None:
+    entry = {
+        "url": "https://example.gov/page",
+        "copy_used": "http://web.archive.org/web/20220102082236/https://example.gov/page",
+    }
+    assert fetch.source_urls(entry) == [
+        "http://web.archive.org/web/20220102082236id_/https://example.gov/page",
+        "https://example.gov/page",
+    ]
+
+
+def test_make_drafts_without_ollama_is_one_plain_line(tmp_path, capsys) -> None:
+    assert drafts.main(["--out", str(tmp_path), "--host", "http://127.0.0.1:9"]) == 1
+    err = capsys.readouterr().err.strip().splitlines()
+    assert err == [
+        "Could not reach Ollama at http://127.0.0.1:9. Start it with 'ollama serve', "
+        "or set OLLAMA_HOST."
+    ]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_make_drafts_unknown_name(tmp_path, capsys) -> None:
+    assert drafts.main(["--out", str(tmp_path), "nope"]) == 1
+    assert "No recorded draft called nope." in capsys.readouterr().err

@@ -6,7 +6,6 @@ Submitted text is analyzed in memory and never stored or logged.
 
 from __future__ import annotations
 
-import os
 from importlib import resources
 from typing import Annotated, Any
 
@@ -17,11 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import __version__
 from .analyzer import analyze, perplexity_available
-from .samples import TITLES, list_samples, load_sample, suggested_phrases
+from .limits import MAX_CHARS, approx_words
+from .samples import DEFAULT_SAMPLE, all_samples, load_sample, suggested_phrases
 from .signals.perplexity import PerplexityUnavailableError
-
-MAX_CHARS = int(os.environ.get("PROSE_SIGNALS_MAX_CHARS", "50000"))
-
 
 MAX_PHRASES = 200
 MAX_PHRASE_CHARS = 80
@@ -71,7 +68,7 @@ async def _validation_error(_request: Request, exc: RequestValidationError) -> J
             if err.get("type") == "string_too_long":
                 detail = (
                     f"This demo takes up to {MAX_CHARS:,} characters "
-                    f"(about {_round_words(MAX_CHARS // 6):,} words). Try a shorter excerpt."
+                    f"(about {approx_words(MAX_CHARS):,} words). Try a shorter excerpt."
                 )
             elif err.get("type") == "string_too_short":
                 detail = "Text is empty."
@@ -79,11 +76,6 @@ async def _validation_error(_request: Request, exc: RequestValidationError) -> J
                 detail = "Send the text as a JSON string in the 'text' field."
             break
     return JSONResponse(status_code=422, content={"detail": detail})
-
-
-def _round_words(n: int) -> int:
-    """8,333 reads as false precision; say "about 8,000"."""
-    return max(1000, round(n, -3)) if n >= 1000 else n
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -104,15 +96,16 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/samples")
 def samples() -> list[dict[str, Any]]:
+    """Every bundled sample with its provenance. The human texts are public domain;
+    the model drafts are labeled qwen3.5:9b output with their generation settings."""
     return [
         {
-            "name": name,
-            "title": TITLES[name],
-            "description": desc,
-            "text": load_sample(name),
-            "phrases": suggested_phrases(name),
+            **info.to_dict(),
+            "default": info.name == DEFAULT_SAMPLE,
+            "text": load_sample(info.name),
+            "phrases": suggested_phrases(info.name),
         }
-        for name, desc in list_samples().items()
+        for info in all_samples()
     ]
 
 

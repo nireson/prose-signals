@@ -66,15 +66,33 @@
     .rbar { left: 5px; width: 4px; }
   }
 
-  .samples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-  .samples .intro { width: 100%; font-size: 14px; color: var(--muted); margin: 0 0 2px; }
+  .samples { margin-bottom: 12px; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); }
+  .samples > summary { cursor: pointer; padding: 8px 12px; font-size: 14.5px; }
+  .samples > summary b { font-weight: 600; }
+  .samples .intro { font-size: 13.5px; color: var(--muted); margin: 0; padding: 0 12px 8px; }
+  .pairs { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 8px; align-items: center; padding: 0 12px 12px; }
+  .pairs .topic { font-size: 14px; }
+  .pairs .genre { display: block; font-size: 12px; color: var(--muted); line-height: 1.3; }
   .sample {
-    font: inherit; text-align: left; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink);
-    padding: 8px 12px; border-radius: 4px; cursor: pointer; flex: 1 1 180px;
+    font: inherit; font-size: 13px; text-align: left; border: 1px solid var(--rule); background: var(--paper); color: var(--ink);
+    padding: 4px 9px; border-radius: 4px; cursor: pointer; white-space: nowrap;
   }
-  .sample strong { display: block; font-size: 14px; }
-  .sample span { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+  .sample.model { border-style: dashed; }
   .sample:hover, .sample[aria-current="true"] { border-color: var(--ink); }
+  .sample[aria-current="true"] { box-shadow: inset 0 0 0 1px var(--ink); }
+  @media (max-width: 520px) {
+    .pairs { grid-template-columns: 1fr 1fr; }
+    .pairs .topic { grid-column: 1 / -1; margin-top: 4px; }
+    .sample { white-space: normal; min-width: 0; }
+  }
+  .kind { display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: .4px; padding: 0 6px; border-radius: 3px; border: 1.5px solid currentColor; margin-right: 6px; }
+  .kind.human { color: var(--low); }
+  .kind.model { color: var(--medium); border-style: dashed; }
+  #provenance { margin: 0 0 12px; font-size: 13.5px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+  #provenance a { color: var(--ink); }
+  #provenance details { margin-top: 2px; }
+  #provenance summary { cursor: pointer; }
+  #provenance pre { white-space: pre-wrap; font: inherit; margin: 4px 0 0; padding: 6px 8px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }
 
   textarea, #annotated {
     width: 100%; min-height: 420px; padding: 22px 26px; background: var(--sheet);
@@ -181,8 +199,6 @@
   #summary { display: none; }
   @media (max-width: 860px) {
     /* Once a draft is checked, shrink the sample picker so the verdict and text come sooner. */
-    body.has-report .samples .intro, body.has-report .sample span { display: none; }
-    body.has-report .sample { flex: 1 1 auto; padding: 6px 10px; }
     .chip { font-size: 12.5px; padding: 3px 9px 3px 7px; }
     /* The verdict bar above the text already carries the headline. */
     body.has-report #verdict { display: none; }
@@ -213,7 +229,12 @@
 </header>
 <main>
   <section class="draft" aria-label="Draft">
-    <div class="samples" id="samples"><p class="intro">Open a sample to see how it works:</p></div>
+    <details class="samples" id="samples-box" open>
+      <summary><b>Samples</b>: 9 real texts, each with a model draft on the same topic <span id="current-sample"></span></summary>
+      <p class="intro">The human texts are public domain (US government pages and pre-1929 journalism). The drafts are unedited qwen3.5:9b output, here for their style: facts in them may be wrong.</p>
+      <div class="pairs" id="samples"></div>
+    </details>
+    <div id="provenance" hidden></div>
     <div id="summary" aria-live="polite"></div>
     <div class="legend" id="legend" role="group" aria-label="Signals: click to show one at a time"></div>
     <textarea id="input" aria-label="Your draft" placeholder="Paste a few paragraphs of your own writing. Five sentences or more works best."></textarea>
@@ -238,7 +259,8 @@
 </main>
 <footer>
   <p>Heuristic signals only. A flag is a reason to reread a passage, not proof that a machine wrote it.</p>
-  <p>Built by Nelson Ireson. Source and method on <a href="https://github.com/nireson">GitHub</a>.</p>
+  <p>Sample texts are public domain, credited with each sample. Use does not imply endorsement by any agency.</p>
+  <p>Built by Nelson Ireson. Want this for your team? <a href="https://tidemillworks.com">Tidemill</a> builds AI and automation for small teams.</p>
 </footer>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -321,25 +343,84 @@ async function loadHealth() {
   }
 }
 
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// Where the open sample came from: credit, date and edits for a human text; model,
+// settings and prompt for a draft. Shown above the text whenever a sample is open.
+function showProvenance(s) {
+  const box = $("provenance");
+  if (!s) { box.hidden = true; box.replaceChildren(); $("current-sample").textContent = ""; return; }
+  const m = s.meta || {};
+  const line = el("div");
+  line.append(el("span", `kind ${s.kind}`, s.kind === "human" ? "HUMAN-WRITTEN" : "MODEL OUTPUT"));
+  const more = el("details");
+  if (s.kind === "human") {
+    line.append(`${m.title}. ${m.genre}. ${m.credit} `);
+    const a = el("a", "", "Source"); a.href = m.url; a.rel = "noopener"; a.target = "_blank";
+    line.append(a);
+    more.append(el("summary", "", "Date, license and edits"));
+    more.append(el("pre", "", [
+      `Published: ${m.published}${m.published_note ? ` (${m.published_note})` : ""}`,
+      `License: ${m.license}`,
+      `Copy used: ${m.copy_used}`,
+      `Edits: ${m.edits}`,
+    ].join("\n")));
+  } else {
+    line.append(`${s.description} Generated ${String(m.generated_at || "").slice(0, 10)}.`);
+    more.append(el("summary", "", "Prompt and settings"));
+    const o = m.options || {};
+    more.append(el("pre", "", [
+      `Model: ${m.model} through Ollama ${m.ollama_version}`,
+      `Settings: temperature ${o.temperature}, seed ${o.seed}, thinking off`,
+      `System: ${m.system}`,
+      `Prompt: ${m.prompt}`,
+    ].join("\n")));
+  }
+  box.replaceChildren(line, more);
+  box.hidden = false;
+  $("current-sample").textContent = `(open: ${s.title})`;
+}
+
+function openSample(s, btn) {
+  document.querySelectorAll(".sample").forEach((x) => x.removeAttribute("aria-current"));
+  btn.setAttribute("aria-current", "true");
+  input.value = s.text; currentSample = s; showProvenance(s);
+  run();
+}
+
 async function loadSamples() {
   try {
     const samples = await (await fetch("/api/samples")).json();
+    const pairs = new Map();
     for (const s of samples) {
-      const b = document.createElement("button");
-      b.className = "sample"; b.dataset.name = s.name;
-      const t = document.createElement("strong"); t.textContent = s.title || s.name;
-      const d = document.createElement("span"); d.textContent = s.description;
-      b.append(t, d);
-      b.onclick = () => {
-        document.querySelectorAll(".sample").forEach((x) => x.removeAttribute("aria-current"));
-        b.setAttribute("aria-current", "true");
-        input.value = s.text; currentSample = s; run();
-      };
-      $("samples").appendChild(b);
+      if (!pairs.has(s.pair)) pairs.set(s.pair, {});
+      pairs.get(s.pair)[s.kind] = s;
     }
-    const want = new URLSearchParams(location.search).get("sample");
+    for (const { human, model } of pairs.values()) {
+      const lead = human || model;
+      const topic = el("span", "topic", lead.meta.topic || lead.title);
+      if (human) topic.append(el("span", "genre", human.meta.genre));
+      $("samples").append(topic);
+      for (const s of [human, model]) {
+        if (!s) { $("samples").append(el("span")); continue; }
+        const b = el("button", `sample ${s.kind}`);
+        b.dataset.name = s.name; b.dataset.kind = s.kind;
+        b.textContent = s.kind === "human" ? `Human · ${s.meta.short_credit}` : "Model draft · qwen3.5:9b";
+        b.title = s.description;
+        b.setAttribute("aria-label", `${s.title}. ${s.description}`);
+        b.onclick = () => openSample(s, b);
+        $("samples").append(b);
+      }
+    }
+    // Open the sample named in ?sample=, else the default real text, so the page starts on results.
+    const want = new URLSearchParams(location.search).get("sample") || (samples.find((s) => s.default) || {}).name;
     const btn = want && document.querySelector(`.sample[data-name="${CSS.escape(want)}"]`);
-    if (btn) btn.click();
+    if (btn) { $("samples-box").open = false; btn.click(); }
   } catch (e) { /* samples are optional */ }
 }
 
@@ -645,9 +726,9 @@ function renderCards() {
   // A sample that comes with a phrase list offers it, to show what a house list adds.
   if (currentSample && currentSample.phrases && currentSample.phrases.length && !phraseList().length) {
     const offer = document.createElement("p"); offer.className = "notice";
-    offer.textContent = "The built-in phrase list is generic, so shop copy like this slips past it. ";
+    offer.textContent = "The built-in phrase list is generic, so business jargon like this can slip past it. ";
     const b = document.createElement("button"); b.className = "try-list";
-    b.textContent = `Check again with a brand-voice list (${currentSample.phrases.length} phrases)`;
+    b.textContent = `Check again with an example house list (${currentSample.phrases.length} phrases)`;
     b.onclick = () => {
       $("phrases").value = currentSample.phrases.join("\n");
       $("phrases-box").open = true; updatePhraseCount(); run();
@@ -707,7 +788,7 @@ $("analyze").onclick = run;
 $("edit").onclick = showEditor;
 input.addEventListener("input", () => {
   updateCount(); markStale();
-  currentSample = null;
+  currentSample = null; showProvenance(null);
   document.querySelectorAll(".sample[aria-current]").forEach((x) => x.removeAttribute("aria-current"));
 });
 $("phrases").addEventListener("input", () => { updatePhraseCount(); markStale(); });

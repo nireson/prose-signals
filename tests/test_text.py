@@ -1,3 +1,4 @@
+from conftest import hand_written
 from prose_signals.text import sentences, word_count, words
 
 
@@ -66,9 +67,8 @@ def test_headings_and_list_items_are_tagged() -> None:
 
 def test_headings_do_not_hide_flat_rhythm() -> None:
     from prose_signals import analyze
-    from prose_signals.samples import load_sample
 
-    plain = load_sample("stock-explainer")
+    plain = hand_written("stock-explainer")
     paragraphs = plain.split("\n\n")
     titles = ["## Why it matters", "The bigger picture", "**Looking ahead**", "What comes next"]
     headed = "\n\n".join(f"{t}\n\n{p}" for t, p in zip(titles, paragraphs, strict=False))

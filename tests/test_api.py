@@ -29,10 +29,23 @@ def test_too_long_gives_plain_message_without_echo() -> None:
     assert "word word" not in r.text
 
 
-def test_samples() -> None:
+def test_samples_are_the_real_texts_with_provenance() -> None:
+    from prose_signals.samples import list_samples
+
     samples = client.get("/api/samples").json()
-    assert "stock-explainer" in [s["name"] for s in samples]
-    assert all(s["title"] for s in samples)
+    assert [s["name"] for s in samples] == list(list_samples())
+    assert len(samples) == 18
+    assert all(s["title"] and s["source"] and s["text"] for s in samples)
+    defaults = [s for s in samples if s["default"]]
+    assert len(defaults) == 1 and defaults[0]["kind"] == "human"
+    for s in samples:
+        if s["kind"] == "model":
+            assert s["name"].endswith("-qwen")
+            assert "Model output (qwen3.5:9b)" in s["description"]
+            assert s["meta"]["edits"] == "none"
+        else:
+            assert s["description"].startswith("Human-written.")
+            assert "Source: https://" in s["source"]
 
 
 def test_analyze() -> None:
@@ -85,22 +98,25 @@ def test_length_message_rounds_the_word_count() -> None:
         assert "about 8,000 words" in r.json()["detail"]
 
 
-def test_bakery_sample_ships_its_phrase_list_and_it_changes_the_result() -> None:
+def test_sba_samples_ship_the_house_list_and_it_changes_the_result() -> None:
     from pathlib import Path
 
     samples = {s["name"]: s for s in client.get("/api/samples").json()}
-    bakery = samples["bakery-newsletter"]
-    assert "thrilled to share" in bakery["phrases"]
-    assert samples["field-notes"]["phrases"] == []
+    human, model = samples["sba-business-plan"], samples["sba-business-plan-qwen"]
+    assert "roadmap" in human["phrases"] and human["phrases"] == model["phrases"]
+    assert samples["noaa-2021-hurricane-season"]["phrases"] == []
     # The packaged list is a copy of the one in examples/.
-    example = Path(__file__).parent.parent / "examples" / "brand-voice-phrases.txt"
-    packaged = Path(__file__).parent.parent / "src/prose_signals/samples/brand-voice-phrases.txt"
+    example = Path(__file__).parent.parent / "examples" / "house-phrases.txt"
+    packaged = Path(__file__).parent.parent / "src/prose_signals/samples/house-phrases.txt"
     assert example.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
 
-    def stock(extra: list[str]) -> str:
-        body = {"text": bakery["text"], "extra_phrases": extra}
+    def stock(sample: dict, extra: list[str]) -> str:
+        body = {"text": sample["text"], "extra_phrases": extra}
         data = client.post("/api/analyze", json=body).json()
         return next(s["level"] for s in data["signals"] if s["key"] == "transitions")
 
-    assert stock([]) == "low"
-    assert stock(bakery["phrases"]) == "high"
+    # The real SBA page passes the built-in list; a house list catches its jargon too.
+    assert stock(human, []) == "low"
+    assert stock(human, human["phrases"]) == "medium"
+    assert stock(model, []) == "medium"
+    assert stock(model, model["phrases"]) == "high"

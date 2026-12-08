@@ -2,11 +2,12 @@ import json
 
 import pytest
 
+from conftest import fixture_path, hand_written
 from prose_signals.cli import main
 
 
 def test_check_sample_json(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["check", "--sample", "stock-explainer", "--json"]) == 0
+    assert main(["check", str(fixture_path("stock-explainer")), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["elevated_count"] >= 2
 
@@ -28,7 +29,13 @@ def test_missing_file(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_samples_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["samples"]) == 0
-    assert "field-notes" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "evening-star-1900-galveston " in out
+    model_line = next(
+        ln for ln in out.splitlines() if ln.startswith("evening-star-1900-galveston-q")
+    )
+    assert model_line.split()[1] == "MODEL"
+    assert "field-notes" not in out  # the hand-written fixtures are not samples
 
 
 def test_non_utf8_file_gives_a_plain_message(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -71,7 +78,7 @@ def test_serve_reports_busy_port(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_missing_phrase_file_names_the_phrase_list(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["check", "--sample", "field-notes", "--phrases", "nope.txt"]) == 1
+    assert main(["check", str(fixture_path("field-notes")), "--phrases", "nope.txt"]) == 1
     err = capsys.readouterr().err
     assert "phrase list nope.txt: file not found" in err
     assert "Errno" not in err
@@ -87,7 +94,7 @@ def test_folder_as_input_is_plain(tmp_path, capsys: pytest.CaptureFixture[str]) 
 def test_plain_highlight_keeps_phrases_inside_long_passages(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["check", "--sample", "stock-explainer", "--highlight", "--no-color"]) == 0
+    assert main(["check", str(fixture_path("stock-explainer")), "--highlight", "--no-color"]) == 0
     out = capsys.readouterr().out
     assert "<<[[In today's]]{T}" in out
     assert "[[Moreover]]{T}" in out
@@ -97,7 +104,7 @@ def test_plain_highlight_keeps_phrases_inside_long_passages(
 
 def test_span_lines_fit_the_width(capsys: pytest.CaptureFixture[str], monkeypatch) -> None:
     monkeypatch.setenv("COLUMNS", "80")
-    assert main(["check", "--sample", "stock-explainer", "--no-color"]) == 0
+    assert main(["check", str(fixture_path("stock-explainer")), "--no-color"]) == 0
     for line in capsys.readouterr().out.splitlines():
         assert len(line) <= 80, line
 
@@ -108,11 +115,10 @@ def test_color_highlight_wraps_to_width() -> None:
 
     from prose_signals import analyze
     from prose_signals.cli import render_report
-    from prose_signals.samples import load_sample
 
     buf = io.StringIO()
     render_report(
-        analyze(load_sample("stock-explainer")), color=True, highlight=True, out=buf, width=72
+        analyze(hand_written("stock-explainer")), color=True, highlight=True, out=buf, width=72
     )
     plain = re.sub(r"\033\[[0-9;]*m", "", buf.getvalue())
     assert max(len(line) for line in plain.splitlines()) <= 72
@@ -134,9 +140,8 @@ def test_short_text_fired_signal_is_an_early_read(tmp_path, capsys) -> None:
 def test_plain_tags_sit_tight_against_the_words() -> None:
     from prose_signals import analyze
     from prose_signals.cli import highlight_text
-    from prose_signals.samples import load_sample
 
-    tagged = highlight_text(analyze(load_sample("stock-explainer")), color=False)
+    tagged = highlight_text(analyze(hand_written("stock-explainer")), color=False)
     assert " >>{" not in tagged and "<< " not in tagged
 
 
@@ -147,8 +152,8 @@ def test_help_has_examples(capsys) -> None:
 
 
 def test_fail_on_sets_exit_status(capsys) -> None:
-    assert main(["check", "--sample", "stock-explainer", "--fail-on", "high"]) == 3
-    assert main(["check", "--sample", "field-notes", "--fail-on", "medium"]) == 0
+    assert main(["check", str(fixture_path("stock-explainer")), "--fail-on", "high"]) == 3
+    assert main(["check", str(fixture_path("field-notes")), "--fail-on", "medium"]) == 0
     assert "No signal stands out" in capsys.readouterr().out
 
 
@@ -173,7 +178,7 @@ def test_missing_perplexity_still_prints_the_report(capsys, monkeypatch) -> None
         raise PerplexityUnavailableError("Perplexity needs the optional extra.")
 
     monkeypatch.setattr(analyzer, "_shared_scorer", boom)
-    assert main(["check", "--sample", "field-notes", "--perplexity", "--no-color"]) == 1
+    assert main(["check", str(fixture_path("field-notes")), "--perplexity", "--no-color"]) == 1
     captured = capsys.readouterr()
     assert "Sentence rhythm" in captured.out
     assert "Perplexity skipped. Perplexity needs the optional extra." in captured.err
@@ -187,7 +192,7 @@ def test_counts_explain_left_out_headings(tmp_path, capsys) -> None:
 
 
 def test_blocks_sorted_by_level_and_verdict_names_them(capsys) -> None:
-    assert main(["check", "--sample", "agency-memo", "--no-color"]) == 0
+    assert main(["check", str(fixture_path("agency-memo")), "--no-color"]) == 0
     out = capsys.readouterr().out
     assert "1 of 4 signals stands out: Passive voice" in out
     # The only signal that fired prints first, as on the web page.
@@ -196,7 +201,7 @@ def test_blocks_sorted_by_level_and_verdict_names_them(capsys) -> None:
 
 def test_plain_legend_keeps_tag_pairs_together(capsys, monkeypatch) -> None:
     monkeypatch.setenv("COLUMNS", "80")
-    main(["check", "--sample", "stock-explainer", "--no-color", "--highlight"])
+    main(["check", str(fixture_path("stock-explainer")), "--no-color", "--highlight"])
     out = capsys.readouterr().out
     assert "<< >>" in out and "[[ ]]" in out
     assert " " not in out

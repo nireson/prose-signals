@@ -2,9 +2,10 @@
 
 prose-signals check draft.txt          # human-readable report
 prose-signals check - < draft.txt      # read from stdin
-prose-signals check --sample stock-explainer --highlight
+prose-signals check --sample evening-star-1900-galveston --highlight
 prose-signals check draft.txt --json   # machine-readable
 prose-signals samples                  # list bundled sample texts
+prose-signals results                  # signal table over every bundled sample
 prose-signals serve                    # web demo on http://127.0.0.1:8000
 """
 
@@ -23,8 +24,9 @@ from typing import TextIO
 
 from . import __version__
 from .analyzer import analyze
+from .limits import MAX_CHARS, too_long_message
 from .models import Report, SignalResult
-from .samples import list_samples, load_sample
+from .samples import all_samples, load_sample, sample_info, unknown_sample_message
 from .signals.perplexity import PerplexityUnavailableError
 from .signals.transitions import load_phrase_file
 
@@ -299,7 +301,8 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "examples:\n"
             "  prose-signals check draft.txt --highlight     report plus the marked-up text\n"
-            "  prose-signals check --sample stock-explainer  try a bundled sample\n"
+            "  prose-signals check --sample noaa-2021-hurricane-season\n"
+            "                                                try a bundled real sample\n"
             "  pbpaste | prose-signals check -               read from standard input\n"
             "  prose-signals check draft.txt --phrases house-list.txt --json\n"
             "  prose-signals check draft.txt --fail-on high  exit 3 if any signal is high\n"
@@ -312,7 +315,11 @@ def _build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="Analyze a text file, stdin, or a bundled sample.")
     src = check.add_mutually_exclusive_group(required=True)
     src.add_argument("file", nargs="?", help="Path to a text file, or - for stdin.")
-    src.add_argument("--sample", choices=sorted(list_samples()), help="Use a bundled sample.")
+    src.add_argument(
+        "--sample",
+        metavar="NAME",
+        help="Use a bundled sample (see 'prose-signals samples' for the names).",
+    )
     check.add_argument("--json", action="store_true", help="Print the full report as JSON.")
     check.add_argument(
         "--highlight",
@@ -343,7 +350,14 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    sub.add_parser("samples", help="List bundled sample texts.")
+    sub.add_parser(
+        "samples", help="List the bundled samples: real human texts and labeled model drafts."
+    )
+    results = sub.add_parser(
+        "results",
+        help="Run every bundled sample and print the results table (Markdown).",
+    )
+    results.add_argument("--json", action="store_true", help="Print the numbers as JSON.")
 
     serve = sub.add_parser("serve", help="Run the API and web demo (needs the api extra).")
     serve.add_argument(
@@ -351,6 +365,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--port", type=int, default=8000, help="Port (default 8000).")
     return parser
+
+
+def print_samples(out: TextIO) -> None:
+    out.write(
+        "Human texts are public domain (US government works, or published before 1929).\n"
+        "Model drafts are qwen3.5:9b output on the same topics, unedited; facts in them may\n"
+        "be wrong. Sources and edits: SOURCES.md.\n\n"
+    )
+    for info in all_samples():
+        label = "human" if info.kind == "human" else "MODEL"
+        out.write(f"{info.name:<36} {label:<6} {info.title}\n")
 
 
 def _read_input(args: argparse.Namespace) -> str:
@@ -363,7 +388,7 @@ def _read_input(args: argparse.Namespace) -> str:
 
 
 def _source_name(args: argparse.Namespace) -> str:
-    return "standard input" if args.file == "-" else (args.file or "the sample")
+    return "Standard input" if args.file == "-" else (args.file or "The sample")
 
 
 def _plain_error(exc: Exception) -> str:
@@ -392,8 +417,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
 
     if args.command == "samples":
-        for name, desc in list_samples().items():
-            print(f"{name:<18} {desc}")
+        print_samples(sys.stdout)
+        return 0
+
+    if args.command == "results":
+        from .results import to_json, to_markdown
+
+        if args.json:
+            json.dump(to_json(), sys.stdout, indent=2)
+            sys.stdout.write("\n")
+        else:
+            sys.stdout.write(to_markdown())
         return 0
 
     if args.command == "serve":
@@ -417,6 +451,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         uvicorn.run("prose_signals.api:app", host=args.host, port=args.port)
         return 0
 
+    if args.sample:
+        try:
+            sample_info(args.sample)
+        except KeyError:
+            print(unknown_sample_message(args.sample), file=sys.stderr)
+            return 1
     try:
         text = _read_input(args)
     except (OSError, UnicodeDecodeError) as exc:
@@ -431,6 +471,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not text.strip():
         print("Input is empty.", file=sys.stderr)
         return 1
+    if len(text) > MAX_CHARS:
+        print(too_long_message(len(text), _source_name(args)), file=sys.stderr)
+        return 1
 
     skipped = ""
     try:
@@ -444,6 +487,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         json.dump(report.to_dict(), sys.stdout, indent=2)
         sys.stdout.write("\n")
     else:
+        if args.sample:
+            info = sample_info(args.sample)
+            label = "HUMAN-WRITTEN" if info.kind == "human" else "MODEL OUTPUT"
+            sys.stdout.write(_wrap(f"Sample {info.name} ({label}). {info.source}", 100, indent=""))
+            sys.stdout.write("\n")
         # https://no-color.org: any non-empty NO_COLOR turns color off.
         color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
         render_report(report, color=color, highlight=args.highlight, out=sys.stdout)

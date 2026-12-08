@@ -1,0 +1,15 @@
+After nearly five years in space, NASA’s Origins, Spectral Interpretation, Resource Identification, Security, Regolith Explorer (OSIRIS-REx) spacecraft is on its way back to Earth with an abundance of rocks and dust from the near-Earth asteroid Bennu.
+
+On Monday, May 10, at 4:23 p.m. EDT the spacecraft fired its main engines full throttle for seven minutes – its most significant maneuver since it arrived at Bennu in 2018. This burn thrust the spacecraft away from the asteroid at 600 miles per hour (nearly 1,000 kilometers per hour), setting it on a 2.5-year cruise towards Earth.
+
+After releasing the sample capsule, OSIRIS-REx will have completed its primary mission. It will fire its engines to fly by Earth safely, putting it on a trajectory to circle the sun inside of Venus’ orbit.
+
+After orbiting the Sun twice, the OSIRIS-REx spacecraft is due to reach Earth Sept. 24, 2023. Upon return, the capsule containing pieces of Bennu will separate from the rest of the spacecraft and enter Earth’s atmosphere. The capsule will parachute to the Utah Test and Training Range in Utah’s West Desert, where scientists will be waiting to retrieve it.
+
+“OSIRIS-REx’s many accomplishments demonstrated the daring and innovate way in which exploration unfolds in real time,” said Thomas Zurbuchen, associate administrator for science at NASA Headquarters. “The team rose to the challenge, and now we have a primordial piece of our solar system headed back to Earth where many generations of researchers can unlock its secrets.”
+
+To realize the mission’s multi-year plan, a dozen navigation engineers made calculations and wrote computer code to instruct the spacecraft when and how to push itself away from Bennu. After departing from Bennu, getting the sample to Earth safely is the team’s next critical goal. This includes planning future maneuvers to keep the spacecraft on course throughout its journey.
+
+“Our whole mindset has been, ‘Where are we in space relative to Bennu?’” said Mike Moreau, OSIRIS-REx deputy project manager at NASA’s Goddard Space Flight Center in Greenbelt, Maryland. “Now our mindset has shifted to ‘Where is the spacecraft in relation to Earth?’”
+
+The navigation cameras that helped orient the spacecraft in relation to Bennu were turned off April 9, after snapping their last images of the asteroid. With Bennu in the rearview mirror, engineers are using NASA’s Deep Space Network of global spacecraft communications facilities to steer the OSIRIS-REx by sending it radio signals. By measuring the frequency of the waves returned from the spacecraft transponder, engineers can tell how fast OSIRIS-REx is moving. Engineers measure how long it takes for radio signals to get from the spacecraft back to Earth in order to determine its location.

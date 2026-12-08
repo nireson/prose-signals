@@ -1,4 +1,5 @@
-from prose_signals import analyze, list_samples, load_sample
+from conftest import hand_written
+from prose_signals import analyze
 from prose_signals.models import SignalResult, Span, build_segments
 
 
@@ -20,7 +21,7 @@ def test_segments_tile_text_without_gaps() -> None:
 
 
 def test_report_serializes() -> None:
-    d = analyze(load_sample("stock-explainer")).to_dict()
+    d = analyze(hand_written("stock-explainer")).to_dict()
     assert set(d) == {
         "word_count",
         "sentence_count",
@@ -35,10 +36,10 @@ def test_report_serializes() -> None:
     assert [s["key"] for s in d["signals"]] == ["burstiness", "openers", "transitions", "passive"]
 
 
-def test_samples_land_where_expected() -> None:
+def test_hand_written_fixtures_land_where_expected() -> None:
     levels = {
-        name: {s.key: s.level for s in analyze(load_sample(name)).signals}
-        for name in list_samples()
+        name: {s.key: s.level for s in analyze(hand_written(name)).signals}
+        for name in ("field-notes", "stock-explainer", "agency-memo")
     }
     # Human field notes: nothing elevated.
     assert set(levels["field-notes"].values()) == {"low"}

@@ -1,3 +1,4 @@
+from conftest import hand_written
 from prose_signals.signals import burstiness, openers, passive, transitions
 from prose_signals.text import sentences, word_count
 
@@ -294,9 +295,7 @@ def test_transitions_trim_function_words_from_highlight() -> None:
 
 
 def test_transitions_one_stray_phrase_stays_low() -> None:
-    from prose_signals.samples import load_sample
-
-    text = load_sample("field-notes").replace("hardware store", "vibrant hardware store", 1)
+    text = hand_written("field-notes").replace("hardware store", "vibrant hardware store", 1)
     assert "vibrant" in text
     r = transitions.compute(text, word_count(text))
     assert r.level == "low"
