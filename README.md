@@ -86,4 +86,4 @@ These are heuristics, so a flag means "reread this," not "a machine wrote this."
 
 The code is MIT ([LICENSE](LICENSE)). The sample texts aren't covered by it. The human texts are public domain, credited to NOAA, NASA, the National Park Service, USDA FSIS, the SBA, the Library of Congress and Project Gutenberg, and their use doesn't imply endorsement by any agency. [SOURCES.md](SOURCES.md) has each text's source, license basis, edits and re-download script.
 
-Built by Nelson Ireson. Want this for your team? [tidemillworks.com](https://tidemillworks.com).
+Built by Nelson Ireson. Want this for your team? [tidemillworks.com](https://tidemillworks.com), or hire me on [Upwork](https://www.upwork.com/freelancers/~013b6b47ed435118a5).
