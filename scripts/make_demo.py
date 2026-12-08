@@ -1,16 +1,23 @@
-"""Regenerate docs/demo.gif, docs/screenshot.png and docs/cli.png.
+"""Regenerate the demo media in docs/ from the bundled real samples.
 
-Usage (needs ffmpeg on PATH and a Playwright Chromium build):
-
-    uv run --with playwright==1.58.0 python scripts/make_demo.py
+    uv run python scripts/make_demo.py
     # first time only, if Chromium is missing:
-    uv run --with playwright==1.58.0 playwright install chromium
+    uv run playwright install chromium
 
-The script starts `prose-signals serve` on a spare local port, drives the page
-with headless Chromium using only the bundled sample texts, and stitches the
-frames into a GIF with ffmpeg. The terminal image is the CLI's own colored
-output for a bundled sample, turned into HTML and screenshotted with the same
-browser. Nothing outside the repo's own samples is used.
+Writes:
+
+- docs/demo.gif: the web page on the 1900 Evening Star story (human, public
+  domain) and the qwen3.5:9b draft on the same topic, then the SBA business-plan
+  page with the example house phrase list, then a model draft the signals miss.
+  Each frame carries a caption strip added for the demo; it is not part of the page.
+- docs/screenshot.png: the page as it opens, on the default sample (the 1900 story).
+- docs/mobile.png: the same page in a 390 px wide phone viewport.
+- docs/cli.png: the CLI's own colored output for the 1900 model draft, turned into
+  HTML and screenshotted with the same browser.
+
+Needs ffmpeg on PATH and Playwright's Chromium. The script starts the app on a
+spare local port and uses only the samples shipped in the package; nothing is
+downloaded. Sources and credits for the texts: SOURCES.md.
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ from pathlib import Path
 from playwright.sync_api import Page, sync_playwright
 
 from prose_signals import analyze
-from prose_signals.cli import render_report
+from prose_signals.cli import render_report, sample_banner
 from prose_signals.samples import load_sample
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -92,11 +99,15 @@ def ansi_to_html(text: str) -> str:
     return "".join(out)
 
 
+CLI_SAMPLE = "evening-star-1900-galveston-qwen"
+
+
 def cli_page() -> str:
     buf = io.StringIO()
-    buf.write("$ prose-signals check --sample stock-explainer --highlight\n")
-    report = analyze(load_sample("stock-explainer"))
-    render_report(report, color=True, highlight=True, out=buf, width=88)
+    buf.write(f"$ prose-signals check --sample {CLI_SAMPLE}\n")
+    buf.write(sample_banner(CLI_SAMPLE) + "\n\n")
+    report = analyze(load_sample(CLI_SAMPLE))
+    render_report(report, color=True, highlight=False, out=buf, width=96)
     body = ansi_to_html(buf.getvalue())
     return (
         "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;background:#1e1e1e'>"
@@ -104,6 +115,23 @@ def cli_page() -> str:
         "font:13px/1.45 Menlo,Consolas,monospace;width:fit-content'>"
         f"{body}</pre>"
     )
+
+
+# A caption strip fixed to the bottom edge of the cropped frame. Removed after each shot.
+_CAPTION_JS = """({text, bottom}) => {
+  let c = document.getElementById('demo-caption');
+  if (!text) { if (c) c.remove(); return; }
+  if (!c) {
+    c = document.createElement('div');
+    c.id = 'demo-caption';
+    c.style.cssText = 'position:fixed;left:0;right:0;z-index:99;padding:9px 22px;'
+      + 'background:#1f2328;color:#fff;border-top:3px solid #e5b740;'
+      + 'font:15px/1.35 -apple-system,Segoe UI,Helvetica,Arial,sans-serif';
+    document.body.appendChild(c);
+  }
+  c.textContent = text;
+  c.style.top = (bottom - c.offsetHeight) + 'px';
+}"""
 
 
 class Recorder:
@@ -120,19 +148,23 @@ class Recorder:
         # Where the main grid starts, below the page header.
         self.top = page.evaluate("document.querySelector('main').getBoundingClientRect().top")
 
-    def hold(self, seconds: float, top: bool = True) -> None:
+    def hold(self, seconds: float, caption: str = "", top: bool = True) -> None:
         """Take one screenshot and show it for ``seconds``.
 
-        ``top`` scrolls back up first so the header and verdict stay in frame; filter
-        frames pass False to keep the page where the filter scrolled it.
+        ``caption`` is drawn as a strip along the bottom of the frame (a demo
+        overlay, not part of the page). ``top`` scrolls back up first so the header
+        and verdict stay in frame; filter frames pass False to keep the page where
+        the filter scrolled it.
         """
         if top:
             self.page.evaluate("window.scrollTo(0, 0)")
         # Keep the grid's top edge in frame; once the page scrolls past the header, crop from 0.
         y = max(0, self.top - self.page.evaluate("window.scrollY"))
+        self.page.evaluate(_CAPTION_JS, {"text": caption, "bottom": y + FRAME_HEIGHT})
         shot = self.folder / f"f{len(self.frames):03d}.png"
         clip = {"x": 0, "y": y, "width": WIDTH, "height": FRAME_HEIGHT}
         self.page.screenshot(path=str(shot), clip=clip)
+        self.page.evaluate(_CAPTION_JS, {"text": "", "bottom": 0})
         self.frames.append((shot, seconds))
 
     def concat_list(self) -> Path:
@@ -145,10 +177,26 @@ class Recorder:
         return out
 
 
+HUMAN = "evening-star-1900-galveston"
+MODEL = "evening-star-1900-galveston-qwen"
+
+
 def _open_sample(page: Page, name: str) -> None:
-    page.click(f'.sample[data-name="{name}"]')
+    page.goto(page.url.split("?")[0] + f"?sample={name}")
     page.wait_for_selector(".card")
-    page.wait_for_timeout(300)
+    page.wait_for_timeout(400)
+
+
+def _reveal(page: Page, selector: str, below_top: int = 90) -> None:
+    """Scroll so ``selector`` sits ``below_top`` px under the top of the cropped frame."""
+    page.evaluate(
+        """([sel, gap]) => {
+          const r = document.querySelector(sel).getBoundingClientRect();
+          window.scrollTo({top: Math.max(0, window.scrollY + r.top - gap), behavior: 'instant'});
+        }""",
+        [selector, below_top],
+    )
+    page.wait_for_timeout(200)
 
 
 def record(base: str, frames: Path) -> Path:
@@ -156,76 +204,82 @@ def record(base: str, frames: Path) -> Path:
         browser = p.chromium.launch()
         page = browser.new_page(viewport=VIEWPORT, device_scale_factor=1)
         page.goto(base)
-        page.wait_for_selector(".sample")
+        # The page opens on the default sample (the 1900 story), already analyzed.
+        page.wait_for_selector(".card")
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(DOCS / "screenshot.png"))
         rec = Recorder(page, frames)
 
         # First frame: finished results. GitHub shows only the first frame to visitors
         # with reduced motion turned on, and link previews often do the same.
-        _open_sample(page, "stock-explainer")
-        rec.hold(2.5)
-
-        # Paste-your-own beat: type the first two paragraphs of the formulaic sample.
-        # Start the typing from a fresh page, with the "What this checks" guide beside it.
-        page.goto(base)
-        page.wait_for_selector(".sample")
-        text = "\n\n".join(load_sample("stock-explainer").split("\n\n")[:2])
-        page.click("#input")
-        for end in range(60, len(text) + 60, 60):
-            page.fill("#input", text[:end])
-            rec.hold(0.1)
-        rec.hold(1.0)
-        page.click("#analyze")
-        page.wait_for_selector(".card")
-        page.wait_for_timeout(300)
-        rec.hold(2.5)
-
-        # Click a highlighted stock phrase to show the "why" panel and its passage.
-        page.locator("mark.f-transitions").nth(3).click()
-        page.wait_for_timeout(200)
-        rec.hold(2.5)
-        # The rhythm bar in the margin opens the note for the whole flat stretch.
-        page.locator(".rbar").first.click()
-        page.wait_for_timeout(200)
-        rec.hold(2.5)
+        rec.hold(
+            3.5,
+            "Human, 1900: Evening Star news story (Library of Congress). "
+            "Passive voice flags high, a false positive.",
+        )
+        page.locator('mark[data-spans^="passive:"]').nth(1).click()
+        page.wait_for_timeout(250)
+        _reveal(page, "#selected", 380)
+        rec.hold(
+            3.0,
+            "Click a highlight to see why. Newspapers wrote this way in 1900: "
+            "read it, then dismiss the flag.",
+            top=False,
+        )
         page.keyboard.press("Escape")
 
-        _open_sample(page, "stock-explainer")
+        _open_sample(page, MODEL)
+        rec.hold(
+            3.5,
+            "Same topic, drafted by qwen3.5:9b (unedited model output). "
+            "Rhythm and stock phrases stand out too.",
+        )
+        page.locator("mark.f-transitions").first.click()
+        page.wait_for_timeout(250)
+        rec.hold(3.0, "A stock phrase in the model draft, with the note on why it was flagged.")
+        page.keyboard.press("Escape")
         page.evaluate("window.scrollTo(0, 0)")
-        page.screenshot(path=str(DOCS / "screenshot.png"))
+        page.click('.card[data-key="burstiness"]')
+        page.wait_for_timeout(900)  # let the smooth scroll to the first passage finish
+        _reveal(page, "#annotated .rbar", 60)
+        rec.hold(
+            2.5, "Rhythm alone: a run of sentences that are all about the same length.", top=False
+        )
+        page.click('.card[data-key="burstiness"]')
 
-        for key in ("burstiness", "transitions", "passive"):
-            page.evaluate("window.scrollTo(0, 0)")
-            page.click(f'.card[data-key="{key}"]')
-            page.wait_for_timeout(900)  # let the smooth scroll to the first passage finish
-            # The page only scrolls when the passage is off screen; the cropped frame is
-            # shorter than the window, so center it explicitly.
-            page.evaluate(
-                "document.querySelector('#annotated mark')"
-                "?.scrollIntoView({block: 'center', behavior: 'instant'})"
-            )
-            page.wait_for_timeout(200)
-            rec.hold(2.0, top=False)
-        page.click('.card[data-key="passive"]')
-
-        # A shop newsletter: no built-in stock phrases, then the brand-voice list.
-        _open_sample(page, "bakery-newsletter")
-        rec.hold(2.0)
-        page.hover(".try-list")
-        rec.hold(1.0)
+        # A real government page with an example house phrase list.
+        _open_sample(page, "sba-business-plan")
+        rec.hold(2.5, "Human: SBA business-plan guide. The built-in phrase list finds nothing.")
         page.click(".try-list")
-        page.wait_for_selector(".card .badge.high")
+        page.wait_for_selector('.card[data-key="transitions"] .badge.medium')
         page.wait_for_timeout(300)
-        rec.hold(3.0)
+        rec.hold(
+            3.0,
+            "With an example house list (examples/house-phrases.txt), "
+            "its jargon shows: stock phrases go low to medium.",
+        )
         page.fill("#phrases", "")
 
-        _open_sample(page, "agency-memo")
-        rec.hold(2.5)
+        # End on a miss, so the demo doesn't oversell the signals.
+        _open_sample(page, "coulter-1900-galveston-qwen")
+        rec.hold(
+            3.5,
+            "A miss: this qwen3.5:9b draft trips nothing. "
+            "No flag doesn't mean a person wrote it.",
+        )
 
-        # End on the human field notes, where nothing fires.
-        _open_sample(page, "field-notes")
-        rec.hold(3.0)
+        phone = browser.new_page(
+            viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True
+        )
+        phone.goto(base)
+        phone.wait_for_selector(".card")
+        phone.wait_for_timeout(400)
+        width = phone.evaluate("document.documentElement.scrollWidth")
+        if width > 390:
+            raise SystemExit(f"Page scrolls sideways at 390 px (scrollWidth {width}).")
+        phone.screenshot(path=str(DOCS / "mobile.png"))
 
-        term = browser.new_page(viewport={"width": 760, "height": 400}, device_scale_factor=1)
+        term = browser.new_page(viewport={"width": 860, "height": 400}, device_scale_factor=1)
         term.set_content(cli_page())
         term.locator("pre").screenshot(path=str(DOCS / "cli.png"))
         browser.close()
@@ -266,7 +320,10 @@ def main() -> int:
         server.terminate()
         server.wait(timeout=10)
     size = (DOCS / "demo.gif").stat().st_size
-    print(f"Wrote docs/demo.gif ({size / 1024:.0f} KB), docs/screenshot.png and docs/cli.png")
+    print(
+        f"Wrote docs/demo.gif ({size / 1024:.0f} KB), docs/screenshot.png, docs/mobile.png "
+        "and docs/cli.png"
+    )
     return 0
 
 

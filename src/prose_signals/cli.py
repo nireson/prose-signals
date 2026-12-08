@@ -378,6 +378,14 @@ def print_samples(out: TextIO) -> None:
         out.write(f"{info.name:<36} {label:<6} {info.title}\n")
 
 
+def sample_banner(name: str) -> str:
+    """The provenance line printed above a bundled sample's report."""
+    info = sample_info(name)
+    label = "HUMAN-WRITTEN" if info.kind == "human" else "MODEL OUTPUT"
+    banner = f"Sample {info.name} ({label}). {info.source}"
+    return textwrap.fill(banner, 100, break_long_words=False, break_on_hyphens=False)
+
+
 def _read_input(args: argparse.Namespace) -> str:
     if args.sample:
         return load_sample(args.sample)
@@ -488,13 +496,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write("\n")
     else:
         if args.sample:
-            info = sample_info(args.sample)
-            label = "HUMAN-WRITTEN" if info.kind == "human" else "MODEL OUTPUT"
-            banner = f"Sample {info.name} ({label}). {info.source}"
-            sys.stdout.write(
-                textwrap.fill(banner, 100, break_long_words=False, break_on_hyphens=False) + "\n"
-            )
-            sys.stdout.write("\n")
+            sys.stdout.write(sample_banner(args.sample) + "\n\n")
         # https://no-color.org: any non-empty NO_COLOR turns color off.
         color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
         render_report(report, color=color, highlight=args.highlight, out=sys.stdout)

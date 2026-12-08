@@ -209,6 +209,31 @@ Word counts are as the tool counts them.
   fixed. (Rerunning the NASA prompt on the same machine on 2026-12-08 gave
   identical text.)
 
+## Images and demo media
+
+Everything in `docs/` is either a capture of this tool running on the samples
+above or one crop of a public-domain page scan. No stock images, logos or agency
+insignia.
+
+- `docs/evening-star-1900-scan.jpg`: a crop of page 1 of the Evening Star,
+  Washington, D.C., Sept. 11, 1900 (the headline and first lines of the story used
+  for `evening-star-1900-galveston`). Scan by the Library of Congress, Chronicling
+  America; public domain, same rights statement as the text above. Served by the
+  LoC IIIF image service, region x=1890, y=1250, w=960, h=1060 of
+  https://tile.loc.gov/image-services/iiif/service:ndnp:dlc:batch_dlc_alf_ver01:data:sn83045462:00280655351:1900091101:0255
+  Cropped only; not retouched. Retrieved 2026-12-08. Re-download and check its
+  hash: `uv run python scripts/fetch_scan_crop.py`.
+- `docs/demo.gif`, `docs/screenshot.png`, `docs/mobile.png`, `docs/cli.png`:
+  derived outputs, made by `uv run python scripts/make_demo.py` from the bundled
+  samples only. The GIF shows the 1900 Evening Star story (human), the qwen3.5:9b
+  draft on the same topic, the SBA page with the example house list in
+  `examples/house-phrases.txt`, and the Coulter draft, which no signal flags. The
+  dark caption strip in each GIF frame is added by the script for the demo; it is
+  not part of the web page. The terminal image is the CLI's real output for
+  `evening-star-1900-galveston-qwen`, rendered as HTML and screenshotted.
+- `docs/results-table.md`: the output of `uv run prose-signals results` (CI checks
+  that it is current).
+
 ## Hand-written test fixtures
 
 `tests/fixtures/hand-written/` holds four short texts written by hand for unit

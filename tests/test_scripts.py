@@ -68,3 +68,34 @@ def test_make_drafts_without_ollama_is_one_plain_line(tmp_path, capsys) -> None:
 def test_make_drafts_unknown_name(tmp_path, capsys) -> None:
     assert drafts.main(["--out", str(tmp_path), "nope"]) == 1
     assert "No recorded draft called nope." in capsys.readouterr().err
+
+
+scan = _load("fetch_scan_crop")
+DOCS = SCRIPTS.parent / "docs"
+
+
+def test_scan_crop_matches_recorded_hash() -> None:
+    import hashlib
+
+    data = scan.TARGET.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == scan.SHA256
+
+
+def test_demo_media_stays_small() -> None:
+    """Each committed image under 3 MB, all of docs/ under 15 MB."""
+    media = [p for p in DOCS.iterdir() if p.suffix in {".gif", ".png", ".jpg"}]
+    assert {"demo.gif", "screenshot.png", "mobile.png", "cli.png"} <= {p.name for p in media}
+    assert all(p.stat().st_size < 3 * 1024 * 1024 for p in media)
+    assert sum(p.stat().st_size for p in media) < 15 * 1024 * 1024
+
+
+def test_demo_script_uses_only_shipped_samples() -> None:
+    import re
+
+    from prose_signals.samples import list_samples
+
+    source = (SCRIPTS / "make_demo.py").read_text(encoding="utf-8")
+    named = set(re.findall(r'"([a-z0-9]+(?:-[a-z0-9]+)+)"', source))
+    samples = {n for n in named if re.search(r"\d{4}", n)}
+    assert samples, "expected the demo to name bundled samples"
+    assert samples <= set(list_samples())
