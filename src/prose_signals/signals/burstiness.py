@@ -38,6 +38,7 @@ def compute(sents: list[Sentence]) -> SignalResult:
             level="low",
             explanation=f"Needs at least {MIN_SENTENCES} sentences to measure rhythm.",
             advice=ADVICE,
+            measured=False,
         )
 
     lengths = [len(words(s.text)) for s in sents]
@@ -69,16 +70,33 @@ def compute(sents: list[Sentence]) -> SignalResult:
     else:
         level = "low"
 
+    lo, hi = _middle_range(lengths)
+    if level == "low":
+        verdict = "Sentence lengths are nicely mixed, which is how most human prose reads."
+    elif cv < CV_MEDIUM:
+        verdict = "Most sentences are about the same length. Varied writing mixes short and long."
+    else:
+        verdict = "Overall the lengths vary, but some stretches settle into a steady beat."
+    n = len(spans)
+    flat = f" {n} stretch{'es' if n != 1 else ''} of {WINDOW} same-length sentences." if n else ""
     return SignalResult(
         key=KEY,
         label=LABEL,
         value=cv,
         level=level,
         explanation=(
-            f"Sentence lengths vary by a coefficient of {cv:.2f} "
-            f"(mean {mean:.1f} words). Varied human prose usually lands around 0.4 to 0.7."
+            f"{verdict} Typical sentence: {lo} to {hi} words.{flat} "
+            f"(Variation score {cv:.2f}; under {CV_MEDIUM:.1f} reads as even, higher is fine.)"
         ),
         advice=ADVICE,
         spans=spans,
         details={"mean_length": round(mean, 2), "lengths": lengths},
     )
+
+
+def _middle_range(lengths: list[int]) -> tuple[int, int]:
+    """The 25th to 75th percentile of sentence lengths, as whole words."""
+    if len(lengths) < 2:
+        return (lengths[0], lengths[0]) if lengths else (0, 0)
+    q = statistics.quantiles(lengths, n=4, method="inclusive")
+    return round(q[0]), round(q[2])

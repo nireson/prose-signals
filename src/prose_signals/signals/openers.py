@@ -4,24 +4,30 @@ Two things are checked:
 
 1. Category dominance. Each sentence opening is sorted into a coarse bucket
    (subject-first, prepositional phrase, conjunction, connector such as
-   "Moreover", -ly adverb, -ing participle, other). When one bucket covers
-   most sentences, the prose reads templated. Subject-first is the default
-   shape of an English sentence, so it gets a higher bar than the others.
+   "Moreover", -ly adverb, -ing participle, fronted phrase such as "Inside," or
+   "Now", other). When one bucket covers most sentences, the prose reads
+   templated. Subject-first is the default shape of an English sentence, so it
+   gets a higher bar than the others and on its own never rates above medium.
+   Shares are only compared once a text has enough sentences for a percentage
+   to mean something.
 2. Repeated first words. Three or more consecutive sentences opening with the
    same word ("The ... The ... The ...") are flagged wherever they occur.
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter
+from typing import NamedTuple
 
 from ..models import Level, SignalResult, Span
-from ..text import Sentence, words
+from ..text import Sentence
 
 KEY = "openers"
 LABEL = "Sentence openers"
 
-MIN_SENTENCES = 5
+MIN_SENTENCES = 5  # below this, nothing is measured
+MIN_SHARE_SENTENCES = 10  # below this, only repeated first words are checked
 # (medium, high) share thresholds. Subject-first openers are normal in most prose.
 THRESHOLDS: dict[str, tuple[float, float]] = {"subject-first": (0.80, 0.90)}
 DEFAULT_THRESHOLDS = (0.50, 0.65)
@@ -32,7 +38,14 @@ PREPOSITIONS = frozenset(
     "across between among around near into onto off within despite against".split()
 )
 CONJUNCTIONS = frozenset(
-    "and but or so yet because although though while since if unless whereas when".split()
+    "and but or so yet because although though while since if unless whereas when as "
+    "once until whether".split()
+)
+# Place and time words that open a sentence as a fronted adverbial ("Inside, ...",
+# "Now the town ..."). Fronting one of these is exactly the variety the advice asks for.
+FRONTED = frozenset(
+    "inside outside now today tonight yesterday tomorrow here later earlier soon "
+    "afterward afterwards downstairs upstairs nearby elsewhere sometimes often".split()
 )
 DETERMINERS_PRONOUNS = frozenset(
     "the a an this that these those my your our their his her its i we you he she they it "
@@ -50,7 +63,12 @@ ADVICE = (
 )
 
 
-def classify(first_word: str) -> str:
+def classify(first_word: str, followed_by_comma: bool = False) -> str:
+    """Sort a sentence's first word into a coarse opener bucket.
+
+    ``followed_by_comma`` marks a fronted element ("Inside, the lights...",
+    "Still, nobody..."): a word set off by a comma is not the subject.
+    """
     w = first_word.lower()
     if w in CONNECTORS:
         return "connector"
@@ -58,6 +76,12 @@ def classify(first_word: str) -> str:
         return "conjunction"
     if w in PREPOSITIONS:
         return "prepositional"
+    if w in FRONTED:
+        return "fronted phrase"
+    if w[:1].isdigit():
+        return "other"
+    if followed_by_comma:
+        return "fronted phrase"
     if w in DETERMINERS_PRONOUNS:
         return "subject-first"
     if w.endswith("ly") and w not in NOT_ADVERBS:
@@ -69,11 +93,36 @@ def classify(first_word: str) -> str:
     return "other"
 
 
-def compute(sents: list[Sentence]) -> SignalResult:
-    firsts = [(s, (words(s.text) or [""])[0]) for s in sents]
-    firsts = [(s, w) for s, w in firsts if w]
+class _Opener(NamedTuple):
+    sentence: Sentence
+    word: str
+    start: int  # character offset of the first word in the full text
+    end: int
+    category: str
 
-    if len(firsts) < MIN_SENTENCES:
+
+_FIRST_WORD = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*")
+
+
+def _openers(sents: list[Sentence]) -> list[_Opener]:
+    out: list[_Opener] = []
+    for s in sents:
+        m = _FIRST_WORD.search(s.text)
+        if m is None:
+            continue
+        comma = s.text[m.end() : m.end() + 1] == ","
+        out.append(
+            _Opener(
+                s, m.group(), s.start + m.start(), s.start + m.end(), classify(m.group(), comma)
+            )
+        )
+    return out
+
+
+def compute(sents: list[Sentence]) -> SignalResult:
+    ops = _openers(sents)
+
+    if len(ops) < MIN_SENTENCES:
         return SignalResult(
             key=KEY,
             label=LABEL,
@@ -81,62 +130,93 @@ def compute(sents: list[Sentence]) -> SignalResult:
             level="low",
             explanation=f"Needs at least {MIN_SENTENCES} sentences to compare openers.",
             advice=ADVICE,
+            measured=False,
         )
 
-    cats = [classify(w) for _, w in firsts]
-    counts = Counter(cats)
+    counts = Counter(op.category for op in ops)
     top_cat, top_n = counts.most_common(1)[0]
-    share = top_n / len(cats)
+    share = top_n / len(ops)
     share_medium, share_high = THRESHOLDS.get(top_cat, DEFAULT_THRESHOLDS)
+    share_tested = len(ops) >= MIN_SHARE_SENTENCES
+
+    runs = _repeated_runs(ops)
+    in_run = {k for a, b, _ in runs for k in range(a, b + 1)}
 
     spans: list[Span] = []
-    if share > share_medium:
-        spans.extend(
-            Span(s.start, s.end, f"opens {top_cat}")
-            for (s, _), c in zip(firsts, cats, strict=True)
-            if c == top_cat
-        )
+    dominant = share_tested and share > share_medium
+    for k, op in enumerate(ops):
+        if k in in_run:
+            continue
+        if dominant and op.category == top_cat:
+            spans.append(Span(op.start, op.end, f"opens {top_cat}"))
+    for a, b, word in runs:
+        note = f'{b - a + 1} sentences in a row open with "{word}"'
+        spans.extend(Span(ops[k].start, ops[k].end, note) for k in range(a, b + 1))
+    spans.sort(key=lambda sp: sp.start)
 
-    runs = _repeated_runs(firsts)
-    for start_idx, end_idx, word in runs:
-        spans.append(
-            Span(
-                firsts[start_idx][0].start,
-                firsts[end_idx][0].end,
-                f'{end_idx - start_idx + 1} sentences in a row open with "{word}"',
-            )
-        )
+    share_level: Level = "low"
+    if share_tested and share > share_high:
+        share_level = "high"
+    elif dominant:
+        share_level = "medium"
+    if top_cat == "subject-first" and share_level == "high":
+        # The English default: worth a note, never the strongest flag on its own.
+        share_level = "medium"
 
-    level: Level
-    if share > share_high or len(runs) >= 2:
-        level = "high"
-    elif share > share_medium or runs:
-        level = "medium"
+    run_level: Level = "high" if len(runs) >= 2 else ("medium" if runs else "low")
+    order = {"low": 0, "medium": 1, "high": 2}
+    level: Level = max(share_level, run_level, key=order.__getitem__)
+
+    parts = []
+    if share_tested:
+        parts.append(
+            f"{share:.0%} of sentences open {_describe(top_cat)}. "
+            f"Above {share_medium:.0%} reads as templated."
+        )
     else:
-        level = "low"
+        parts.append(
+            f"Too few sentences ({len(ops)}) to judge the mix of openers; "
+            f"that needs {MIN_SHARE_SENTENCES}."
+        )
+    if runs:
+        described = "; ".join(f'{b - a + 1} in a row start with "{w}"' for a, b, w in runs)
+        parts.append(f"Repeated first words: {described}.")
+    elif share_level == "low":
+        parts.append("No word opens three sentences in a row.")
 
-    run_note = f" Found {len(runs)} run(s) of repeated first words." if runs else ""
     return SignalResult(
         key=KEY,
         label=LABEL,
         value=share,
         level=level,
-        explanation=f"{share:.0%} of sentences open {top_cat}.{run_note}",
+        explanation=" ".join(parts),
         advice=ADVICE,
         spans=spans,
         details={"categories": dict(counts), "repeated_runs": len(runs)},
     )
 
 
-def _repeated_runs(firsts: list[tuple[Sentence, str]]) -> list[tuple[int, int, str]]:
+def _describe(cat: str) -> str:
+    return {
+        "subject-first": 'with the subject, as in "The report..." or "She..."',
+        "prepositional": "with a prepositional phrase",
+        "connector": 'with a connector such as "However"',
+        "conjunction": "with a conjunction",
+        "adverb": "with an -ly adverb",
+        "participle": "with an -ing word",
+        "fronted phrase": 'with a fronted phrase such as "Inside,"',
+    }.get(cat, "the same way")
+
+
+def _repeated_runs(ops: list[_Opener]) -> list[tuple[int, int, str]]:
     runs: list[tuple[int, int, str]] = []
     i = 0
-    while i < len(firsts):
+    while i < len(ops):
         j = i
-        word = firsts[i][1].lower()
-        while j + 1 < len(firsts) and firsts[j + 1][1].lower() == word:
+        word = ops[i].word.lower()
+        while j + 1 < len(ops) and ops[j + 1].word.lower() == word:
             j += 1
         if j - i + 1 >= RUN_LENGTH:
-            runs.append((i, j, firsts[i][1]))
+            runs.append((i, j, ops[i].word))
         i = j + 1
     return runs

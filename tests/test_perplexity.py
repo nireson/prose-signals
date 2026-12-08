@@ -1,3 +1,5 @@
+import io
+import json
 import math
 
 import pytest
@@ -51,3 +53,27 @@ def test_missing_extra_raises_before_scoring(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(analyzer, "_default_scorer", None)
     with pytest.raises(PerplexityUnavailableError):
         analyze("Short text.", use_perplexity=True)
+
+
+def test_openai_compat_response_parsing() -> None:
+    data = {"choices": [{"logprobs": {"token_logprobs": [None, -1.0, -3.0]}}]}
+    assert perplexity.perplexity_from_completion(data) == pytest.approx(math.exp(2.0))
+    # Ollama-style response: no prompt logprobs at all.
+    with pytest.raises(perplexity.PerplexityUnavailableError, match="echo"):
+        perplexity.perplexity_from_completion({"choices": [{"text": ""}]})
+
+
+def test_openai_compat_scorer_sends_echo_request(monkeypatch) -> None:
+    seen = {}
+
+    def fake_urlopen(req, timeout):
+        seen["url"] = req.full_url
+        seen["body"] = json.loads(req.data)
+        payload = {"choices": [{"logprobs": {"token_logprobs": [None, -2.0, -2.0]}}]}
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(perplexity.urllib.request, "urlopen", fake_urlopen)
+    scorer = perplexity.OpenAICompatScorer("http://localhost:9999/v1/", "tiny")
+    assert round(scorer("A sentence to score."), 3) == round(2.718281828**2, 3)
+    assert seen["url"] == "http://localhost:9999/v1/completions"
+    assert seen["body"]["echo"] is True and seen["body"]["max_tokens"] == 0

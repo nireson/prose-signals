@@ -5,13 +5,15 @@ filler phrases that chat models reach for. This signal counts them (as whole
 words, case-insensitive), reports a rate per 1,000 words, and flags the
 sentences that contain them.
 
-The list is intentionally short and editable. Every phrase here is common in
-human writing too; the signal is about density, not presence.
+The list is intentionally short and editable, and callers can add their own
+(a publication's house list, say) through ``extra_phrases``. Every phrase here
+is common in human writing too; the signal is about density, not presence.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from ..models import Level, SignalResult, Span
 
@@ -64,6 +66,22 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "robust",
         "seamless",
         "seamlessly",
+        "transformative",
+        "paramount",
+        "landscape",
+        "fabric of",
+        "ripple effect",
+        "ripple effects",
+        "existential",
+        "crucial role",
+        "vital role",
+        "a vital step",
+        "paving the way",
+        "pave the way",
+        "signaling a shift",
+        "signals a shift",
+        "serves as a reminder",
+        "in an era of",
     ),
 }
 
@@ -76,18 +94,37 @@ ADVICE = (
     "helps, plain 'and', 'but' or 'so' does the job. Swap inflated words for plain ones."
 )
 
-_PATTERNS = [
-    (phrase, group, re.compile(r"(?<![\w-])" + re.escape(phrase) + r"(?![\w-])", re.I))
-    for group, phrases in PHRASES.items()
-    for phrase in phrases
-]
+
+def _pattern(phrase: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![\w-])" + re.escape(phrase) + r"(?![\w-])", re.I)
 
 
-def compute(text: str, total_words: int) -> SignalResult:
+_PATTERNS = [(phrase, _pattern(phrase)) for phrases in PHRASES.values() for phrase in phrases]
+
+
+def load_phrase_file(path: str) -> list[str]:
+    """Read one phrase per line; blank lines and lines starting with # are skipped."""
+    with open(path, encoding="utf-8") as fh:
+        lines = (line.strip() for line in fh)
+        return [line.lower() for line in lines if line and not line.startswith("#")]
+
+
+def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> SignalResult:
+    known = {p for p, _ in _PATTERNS}
+    patterns = _PATTERNS + [
+        (p.lower(), _pattern(p)) for p in dict.fromkeys(extra_phrases) if p.lower() not in known
+    ]
     hits: list[tuple[int, int, str]] = []
-    for phrase, _group, pat in _PATTERNS:
+    for phrase, pat in patterns:
         hits.extend((m.start(), m.end(), phrase) for m in pat.finditer(text))
-    hits.sort()
+    # Where two phrases overlap ("vital role" inside "plays a vital role"), keep the first,
+    # longest match so one passage is not counted twice.
+    hits.sort(key=lambda h: (h[0], -(h[1] - h[0])))
+    kept: list[tuple[int, int, str]] = []
+    for h in hits:
+        if not kept or h[0] >= kept[-1][1]:
+            kept.append(h)
+    hits = kept
 
     counts: dict[str, int] = {}
     for _, _, phrase in hits:
@@ -106,19 +143,25 @@ def compute(text: str, total_words: int) -> SignalResult:
     else:
         level = "low"
 
-    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
-    if repeat > 1:
-        top = " Most frequent: " + ", ".join(f'"{p}" x{n}' for p, n in ranked) + "."
-    elif ranked:
-        top = " Found: " + ", ".join(f'"{p}"' for p, _ in ranked) + "."
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    shown = ranked[:6]
+    more = len(ranked) - len(shown)
+    tail = f", and {more} more" if more else ""
+    if not hits:
+        summary = "No stock phrases found."
     else:
-        top = ""
+        n = len(hits)
+        listed = ", ".join(f'"{p}" x{c}' if c > 1 else f'"{p}"' for p, c in shown)
+        summary = (
+            f"{n} stock phrase{'s' if n != 1 else ''} ({rate:.1f} per 1,000 words; "
+            f"this flags above {RATE_MEDIUM:.0f}, or any phrase used twice): {listed}{tail}."
+        )
     return SignalResult(
         key=KEY,
         label=LABEL,
         value=rate,
         level=level,
-        explanation=(f"{len(hits)} stock phrase(s), {rate:.1f} per 1,000 words.{top}"),
+        explanation=summary,
         advice=ADVICE,
         spans=spans,
         details={"counts": counts},

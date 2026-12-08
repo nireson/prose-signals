@@ -41,8 +41,40 @@ def test_burstiness_needs_enough_sentences() -> None:
 
 def test_openers_flags_repeated_first_word() -> None:
     r = openers.compute(sentences(FLAT))
-    assert r.level == "high"  # 100% subject-first and a six-sentence run of "The"
+    assert r.level == "medium"  # a six-sentence run of "The"; too few sentences for shares
     assert r.details["repeated_runs"] == 1
+    # Only the repeated first words are highlighted, not whole sentences.
+    assert {FLAT[s.start : s.end] for s in r.spans} == {"The"}
+
+
+def test_openers_two_runs_is_high() -> None:
+    r = openers.compute(sentences(FLAT + " A dog barked. " + FLAT))
+    assert r.details["repeated_runs"] == 2
+    assert r.level == "high"
+
+
+def test_openers_short_first_person_text_is_not_flagged() -> None:
+    text = (
+        "I've worked as an editor for years. The tools sold as the fix rewrite your prose. "
+        "I wanted something else. This repo is a simple version. It keeps the heuristics."
+    )
+    assert openers.compute(sentences(text)).level == "low"
+
+
+def test_openers_subject_first_alone_caps_at_medium() -> None:
+    text = " ".join(f"{w} said the plan was fine." for w in "She He They We It I".split() * 2)
+    r = openers.compute(sentences(text))
+    assert r.value == 1.0
+    assert r.level == "medium"
+    assert "templated" in r.explanation
+
+
+def test_openers_fronted_phrases_are_not_subject_first() -> None:
+    assert openers.classify("Inside", followed_by_comma=True) == "fronted phrase"
+    assert openers.classify("Now") == "fronted phrase"
+    assert openers.classify("As") == "conjunction"
+    assert openers.classify("Still", followed_by_comma=True) == "connector"
+    assert openers.classify("1932") == "other"
 
 
 def test_openers_classifies_buckets() -> None:
@@ -100,11 +132,44 @@ def test_passive_density_levels() -> None:
     assert passive.compute([]).level == "low"
 
 
-def test_transitions_explanation_only_ranks_when_repeated() -> None:
+def test_transitions_explanation_is_plain() -> None:
     once = "Furthermore, the plan works. Additionally, it is cheap."
     r = transitions.compute(once, word_count(once))
-    assert "Found:" in r.explanation and "Most frequent" not in r.explanation
+    assert r.explanation.startswith("2 stock phrases (")
+    assert "x2" not in r.explanation
 
     twice = "Furthermore, the plan works. Furthermore, it is cheap."
     r = transitions.compute(twice, word_count(twice))
-    assert 'Most frequent: "furthermore" x2' in r.explanation
+    assert '"furthermore" x2' in r.explanation
+
+    none = "The council voted on Tuesday."
+    assert transitions.compute(none, word_count(none)).explanation == "No stock phrases found."
+
+
+def test_transitions_lists_overflow_count() -> None:
+    text = " ".join(
+        f"{p.capitalize()} matters."
+        for p in [
+            "delve",
+            "tapestry",
+            "pivotal",
+            "robust",
+            "seamless",
+            "paramount",
+            "transformative",
+            "multifaceted",
+        ]
+    )
+    r = transitions.compute(text, word_count(text))
+    assert "and 2 more" in r.explanation
+
+
+def test_passive_skips_states_and_feelings() -> None:
+    for s in [
+        "She was tired after the shift.",
+        "He was interested in the job.",
+        "The store is closed on Sundays.",
+        "We were excited to go.",
+    ]:
+        assert not passive.is_passive(s), s
+    assert passive.is_passive("The bridge was built in 1932.")

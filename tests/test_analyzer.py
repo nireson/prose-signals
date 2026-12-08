@@ -21,7 +21,14 @@ def test_segments_tile_text_without_gaps() -> None:
 
 def test_report_serializes() -> None:
     d = analyze(load_sample("stock-explainer")).to_dict()
-    assert set(d) == {"word_count", "sentence_count", "elevated_count", "signals", "segments"}
+    assert set(d) == {
+        "word_count",
+        "sentence_count",
+        "elevated_count",
+        "too_short",
+        "signals",
+        "segments",
+    }
     assert [s["key"] for s in d["signals"]] == ["burstiness", "openers", "transitions", "passive"]
 
 
@@ -44,3 +51,17 @@ def test_empty_text() -> None:
     report = analyze("")
     assert report.word_count == 0
     assert report.elevated == []
+
+
+def test_too_short_is_reported_not_scored() -> None:
+    report = analyze("Hi.")
+    assert report.too_short
+    assert report.to_dict()["too_short"] is True
+    measured = {s.key: s.measured for s in report.signals}
+    assert measured["burstiness"] is False and measured["openers"] is False
+
+
+def test_extra_phrases_extend_the_list() -> None:
+    text = "We are thrilled to share this update. The update ships today."
+    counts = analyze(text, extra_phrases=["thrilled to share"]).signals[2].details["counts"]
+    assert counts == {"thrilled to share": 1}

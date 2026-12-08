@@ -28,7 +28,13 @@ _IRREGULAR = (
 ).split()
 _NOT_PARTICIPLE = frozenset(
     "often even open seven eleven garden children women men kitchen listen happen citizen "
-    "heaven oxygen token screen between need speed feed seed indeed bed red shed been".split()
+    "heaven oxygen token screen between need speed feed seed indeed bed red shed been "
+    # Participles that usually describe a state or feeling rather than an action
+    # done to the subject ("she was tired", "the store is closed").
+    "tired interested excited worried pleased married closed located supposed "
+    "concerned bored scared frightened surprised amazed annoyed confused delighted "
+    "disappointed embarrassed exhausted relieved satisfied shocked stunned thrilled "
+    "upset engaged retired dressed crowded packed gone".split()
 )
 
 _BE = r"\b(?:am|is|are|was|were|be|been|being)\b"
@@ -49,7 +55,12 @@ def is_passive(sentence: str) -> bool:
 def compute(sents: list[Sentence]) -> SignalResult:
     if not sents:
         return SignalResult(
-            key=KEY, label=LABEL, value=0.0, level="low", explanation="No sentences found."
+            key=KEY,
+            label=LABEL,
+            value=0.0,
+            level="low",
+            explanation="No sentences found.",
+            measured=False,
         )
 
     spans = [Span(s.start, s.end, "passive construction") for s in sents if is_passive(s.text)]
@@ -69,8 +80,9 @@ def compute(sents: list[Sentence]) -> SignalResult:
         value=density,
         level=level,
         explanation=(
-            f"{len(spans)} of {len(sents)} sentences ({density:.0%}) read as passive. "
-            "News and feature writing usually stays under about 15%."
+            f"{len(spans)} of {len(sents)} sentences ({density:.0%}) use the passive voice "
+            f'("was cut" rather than "cut"). This flags above {DENSITY_MEDIUM:.0%}; '
+            "news and feature writing usually stays below that."
         ),
         advice=ADVICE,
         spans=spans,

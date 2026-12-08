@@ -4,10 +4,19 @@ Perplexity measures how surprised a language model is by a piece of text.
 Machine-generated prose tends to pick high-probability words, so a model like
 GPT-2 finds it unsurprising (low perplexity). Human prose wanders more.
 
-This signal is optional because it needs PyTorch and a ~500 MB model download.
-Install with ``uv sync --extra perplexity``. Any callable that maps a string to a
-perplexity value can be passed as the scorer, which is how the tests run
-without the model.
+This signal is optional. Two scorers ship with the package:
+
+* ``GPT2Scorer`` runs GPT-2 in-process. It needs PyTorch and a ~500 MB model
+  download (``uv sync --extra perplexity``).
+* ``OpenAICompatScorer`` asks a local model server for the log-probabilities of
+  the sentence's own tokens through the OpenAI-style ``/v1/completions``
+  endpoint with ``echo=true``. That needs a server that returns prompt
+  log-probabilities (vLLM does). Ollama does not: its API only returns
+  log-probabilities for newly generated tokens, so it cannot score existing
+  text this way, and the scorer says so instead of guessing.
+
+Any callable that maps a string to a perplexity value can be passed as the
+scorer, which is how the tests run without a model.
 
 Caveat: GPT-2 is old. Modern models write text it finds only moderately
 predictable, and plain, formulaic human writing (press releases, recipes) can
@@ -17,9 +26,12 @@ score low. Treat this as one more signal, never a verdict.
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import os
 import statistics
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from typing import Any
 
@@ -55,7 +67,7 @@ def dependencies_installed() -> bool:
 def require_dependencies() -> None:
     if not dependencies_installed():
         raise PerplexityUnavailableError(
-            "Perplexity needs the optional extra: uv sync --extra perplexity"
+            "Perplexity needs the optional extra: uv sync --locked --extra perplexity"
         )
 
 
@@ -91,6 +103,71 @@ class GPT2Scorer:
         return math.exp(out.loss.item())
 
 
+class OpenAICompatScorer:
+    """Perplexity from an OpenAI-compatible server that can echo prompt log-probabilities.
+
+    Configure with arguments or the ``PROSE_SIGNALS_PPL_URL`` (for example
+    ``http://localhost:8001/v1``) and ``PROSE_SIGNALS_PPL_MODEL`` environment
+    variables. Only the sentence being scored is sent, and nothing is generated.
+    """
+
+    def __init__(
+        self, base_url: str | None = None, model: str | None = None, timeout: float = 60.0
+    ) -> None:
+        url = base_url or os.environ.get("PROSE_SIGNALS_PPL_URL", "")
+        if not url:
+            raise PerplexityUnavailableError(
+                "Set PROSE_SIGNALS_PPL_URL to an OpenAI-compatible /v1 endpoint."
+            )
+        self.base_url = url.rstrip("/")
+        self.model = model or os.environ.get("PROSE_SIGNALS_PPL_MODEL", "")
+        self.timeout = timeout
+
+    def __call__(self, text: str) -> float:
+        body = {
+            "model": self.model,
+            "prompt": text,
+            "max_tokens": 0,
+            "echo": True,
+            "logprobs": 0,
+            "temperature": 0,
+        }
+        req = urllib.request.Request(
+            f"{self.base_url}/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.load(resp)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise PerplexityUnavailableError(
+                f"Could not reach the perplexity server at {self.base_url}: {exc}"
+            ) from exc
+        return perplexity_from_completion(data)
+
+
+def perplexity_from_completion(data: dict[str, Any]) -> float:
+    """Turn an echoed ``/v1/completions`` response into a perplexity.
+
+    The first token has no context, so its log-probability is null and skipped.
+    """
+    try:
+        logprobs = data["choices"][0]["logprobs"]["token_logprobs"]
+    except (KeyError, IndexError, TypeError):
+        logprobs = None
+    if not logprobs:
+        raise PerplexityUnavailableError(
+            "The server did not return log-probabilities for the prompt tokens. "
+            "Perplexity needs a server that supports echo=true with logprobs "
+            "(vLLM does; Ollama does not)."
+        )
+    values = [lp for lp in logprobs if lp is not None]
+    if not values:
+        return float("nan")
+    return math.exp(-statistics.fmean(values))
+
+
 def compute(sents: list[Sentence], scorer: Scorer) -> SignalResult:
     scored: list[tuple[Sentence, float]] = []
     for s in sents:
@@ -108,6 +185,7 @@ def compute(sents: list[Sentence], scorer: Scorer) -> SignalResult:
             level="low",
             explanation=f"Needs at least 3 sentences of {MIN_WORDS}+ words to score perplexity.",
             advice=ADVICE,
+            measured=False,
         )
 
     values = [p for _, p in scored]

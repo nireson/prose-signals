@@ -8,6 +8,10 @@ from typing import Any, Literal
 
 Level = Literal["low", "medium", "high"]
 
+# Below these, the report says the text is too short to judge.
+MIN_SENTENCES = 5
+MIN_WORDS = 80
+
 
 @dataclass(frozen=True)
 class Span:
@@ -35,6 +39,9 @@ class SignalResult:
     advice: str = ""
     spans: list[Span] = field(default_factory=list)
     details: dict[str, Any] = field(default_factory=dict)
+    # False when the text was too short to measure this signal at all. A front end
+    # should show "not enough text" rather than a reassuring "low".
+    measured: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -64,6 +71,11 @@ class Report:
     signals: list[SignalResult]
 
     @property
+    def too_short(self) -> bool:
+        """True when the text is too short for the signals to say much."""
+        return self.sentence_count < MIN_SENTENCES or self.word_count < MIN_WORDS
+
+    @property
     def elevated(self) -> list[SignalResult]:
         """Signals at medium or high."""
         return [s for s in self.signals if s.level != "low"]
@@ -76,6 +88,7 @@ class Report:
             "word_count": self.word_count,
             "sentence_count": self.sentence_count,
             "elevated_count": len(self.elevated),
+            "too_short": self.too_short,
             "signals": [s.to_dict() for s in self.signals],
             "segments": [asdict(seg) for seg in self.segments()],
         }

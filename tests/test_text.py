@@ -32,3 +32,8 @@ def test_closing_quote_stays_with_sentence() -> None:
 def test_words_handle_contractions() -> None:
     assert words("It's the county's 2nd flood.") == ["It's", "the", "county's", "2nd", "flood"]
     assert word_count("") == 0
+
+
+def test_initials_before_a_name_do_not_split() -> None:
+    got = [s.text for s in sentences("Analysts at J.P. Morgan were surprised. They sold.")]
+    assert got == ["Analysts at J.P. Morgan were surprised.", "They sold."]

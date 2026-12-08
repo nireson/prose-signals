@@ -43,7 +43,30 @@ def _is_abbreviation(text: str, dot_pos: int) -> bool:
         return False
     if len(token) == 1 and token.isalpha():  # single initial such as "J."
         return True
+    if _INITIALS.fullmatch(token):  # "J.P." or "F.D.R." before a name
+        return _next_is_capitalized_word(text, dot_pos + 1)
     return token in ABBREVIATIONS
+
+
+_INITIALS = re.compile(r"(?:[a-z]\.)+[a-z]")
+
+
+def _next_is_capitalized_word(text: str, pos: int) -> bool:
+    """True when the next token after ``pos`` is a capitalized word that does not end a sentence.
+
+    "Analysts at J.P. Morgan were..." keeps going; "...moved to the U.S. The next..."
+    is ambiguous, so a capitalized word that is a common sentence opener ends it.
+    """
+    m = re.match(r"\s+([A-Z][a-z]+)", text[pos:])
+    if m is None:
+        return False
+    return m.group(1).lower() not in _COMMON_OPENERS
+
+
+_COMMON_OPENERS = frozenset(
+    "the a an this that these those it he she they we i you there but and so then "
+    "however in on at after before when if".split()
+)
 
 
 def sentences(text: str) -> list[Sentence]:

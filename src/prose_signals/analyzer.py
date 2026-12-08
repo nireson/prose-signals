@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterable
+
 from .models import Report
 from .signals import burstiness, openers, passive, perplexity, transitions
 from .text import sentences, word_count
 
-_default_scorer: perplexity.GPT2Scorer | None = None
+_default_scorer: perplexity.Scorer | None = None
 
 
 def analyze(
@@ -14,12 +17,15 @@ def analyze(
     *,
     use_perplexity: bool = False,
     scorer: perplexity.Scorer | None = None,
+    extra_phrases: Iterable[str] = (),
 ) -> Report:
     """Measure every heuristic signal in ``text``.
 
     Set ``use_perplexity=True`` to add the GPT-2 perplexity signal (requires the
     ``perplexity`` extra), or pass your own ``scorer`` callable to use any other
-    model. Passing a scorer implies ``use_perplexity``.
+    model (see ``perplexity.OpenAICompatScorer`` for a local server). Passing a
+    scorer implies ``use_perplexity``. ``extra_phrases`` adds your own entries to
+    the stock-phrase list, such as a publication's house list of tired phrases.
     """
     sents = sentences(text)
     total_words = word_count(text)
@@ -27,7 +33,7 @@ def analyze(
     results = [
         burstiness.compute(sents),
         openers.compute(sents),
-        transitions.compute(text, total_words),
+        transitions.compute(text, total_words, extra_phrases),
         passive.compute(sents),
     ]
 
@@ -42,9 +48,18 @@ def analyze(
     )
 
 
-def _shared_scorer() -> perplexity.GPT2Scorer:
+def _shared_scorer() -> perplexity.Scorer:
+    """GPT-2 in-process, or a model server when ``PROSE_SIGNALS_PPL_URL`` is set."""
     global _default_scorer
     if _default_scorer is None:
-        perplexity.require_dependencies()
-        _default_scorer = perplexity.GPT2Scorer()
+        if os.environ.get("PROSE_SIGNALS_PPL_URL"):
+            _default_scorer = perplexity.OpenAICompatScorer()
+        else:
+            perplexity.require_dependencies()
+            _default_scorer = perplexity.GPT2Scorer()
     return _default_scorer
+
+
+def perplexity_available() -> bool:
+    """Whether ``use_perplexity=True`` can run without installing anything."""
+    return bool(os.environ.get("PROSE_SIGNALS_PPL_URL")) or perplexity.dependencies_installed()
