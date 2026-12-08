@@ -211,7 +211,7 @@ Word counts are as the tool counts them.
 
 ## Images and demo media
 
-Everything in `docs/` is either a capture of this tool running on the samples
+Every image in `docs/` is either a capture of this tool running on the samples
 above or one crop of a public-domain page scan. No stock images, logos or agency
 insignia.
 

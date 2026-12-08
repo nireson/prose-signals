@@ -99,3 +99,12 @@ def test_demo_script_uses_only_shipped_samples() -> None:
     samples = {n for n in named if re.search(r"\d{4}", n)}
     assert samples, "expected the demo to name bundled samples"
     assert samples <= set(list_samples())
+
+
+def test_rule_variants_match_docs() -> None:
+    """The before/after numbers quoted in docs/method.md."""
+    got = _load("rule_variants").run()
+    counts = {k: (len(v["human"]), len(v["model"])) for k, v in got.items()}
+    assert list(counts.values()) == [(0, 1), (7, 9), (1, 2)]
+    third = list(got.values())[2]
+    assert third["human"] == ["evening-star-1900-galveston"]
