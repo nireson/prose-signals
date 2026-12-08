@@ -117,3 +117,19 @@ def test_prose_sentence_count_leaves_out_headings_and_items() -> None:
     d = analyze(text).to_dict()
     assert d["sentence_count"] == 4
     assert d["prose_sentence_count"] == 2
+
+
+def test_lowercase_sentence_starts_get_their_own_reason() -> None:
+    para = (
+        "the council met on tuesday to talk about the budget for the coming year and "
+        "the long list of road repairs. "
+    )
+    report = analyze(para * 8)
+    assert report.no_breaks
+    assert "start with a lowercase letter" in report.short_reason
+
+
+def test_a_lone_fragment_counts_as_one_sentence() -> None:
+    report = analyze("hi")
+    assert report.word_count == 1
+    assert report.sentence_count == 1

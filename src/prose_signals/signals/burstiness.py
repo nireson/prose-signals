@@ -30,10 +30,15 @@ ADVICE = (
 MIN_RUN = 3  # shortest run of mid-length sentences worth pointing at when no window is flat
 
 
+def _range(lo: int, hi: int) -> str:
+    """ "17 to 25 words", or "about 12 words" when the range collapses."""
+    return f"about {lo} words" if lo == hi else f"{lo} to {hi} words"
+
+
 def _whole_text_advice(lo: int, hi: int) -> str:
     return (
-        f"Vary sentence length on purpose. Across the piece most sentences run {lo} to {hi} "
-        "words; break up a long one in each paragraph, or add a short one."
+        f"Vary sentence length on purpose. Across the piece most sentences run "
+        f"{_range(lo, hi)}; break up a long one in each paragraph, or add a short one."
     )
 
 
@@ -86,18 +91,25 @@ def compute(sents: list[Sentence]) -> SignalResult:
     advice = ADVICE
     if level != "low" and not spans:
         # Elevated on the whole-text score alone: point at the longest run of
-        # mid-length sentences so there is still something to look at.
-        run = _longest_run(lengths, lo, hi)
+        # sentences in the typical range so there is always something to look at.
+        # A run of three is preferred; failing that, two in a row; failing that,
+        # every sentence in the typical range.
+        run = _longest_run(lengths, lo, hi, MIN_RUN) or _longest_run(lengths, lo, hi, 2)
         if run is not None:
             a, b = run
             spans.append(
                 Span(
                     sents[a].start,
                     sents[b].end,
-                    f"{b - a + 1} sentences in a row, all {lo} to {hi} words long",
+                    f"{b - a + 1} sentences in a row, all {_range(lo, hi)} long",
                 )
             )
         else:
+            spans.extend(
+                Span(s.start, s.end, f"one of the sentences that run {_range(lo, hi)}")
+                for s, k in zip(sents, lengths, strict=True)
+                if lo <= k <= hi
+            )
             advice = _whole_text_advice(lo, hi)
 
     if level == "low" and spans:
@@ -111,20 +123,27 @@ def compute(sents: list[Sentence]) -> SignalResult:
     else:
         verdict = "Overall the lengths vary, but some stretches settle into a steady beat."
     if n:
-        flat = f" {n} stretch{'es' if n != 1 else ''} of {WINDOW} same-length sentences."
-    elif spans:
+        stretches = f"stretch{'es' if n != 1 else ''}"
+        flat = f" {_count(n).capitalize()} {stretches} of {WINDOW} same-length sentences"
+        # Say when the stretches, not the score alone, set the level.
+        flat += " raise this to high." if level == "high" and cv >= CV_HIGH else "."
+    elif spans and len(spans) == 1:
         flat = " The longest run of sentences in that range is highlighted."
+    elif spans:
+        flat = " The sentences in that range are highlighted."
     else:
         flat = ""
+    explanation = (
+        f"{verdict} Typical sentence: {_range(lo, hi)}.{flat} "
+        f"(Variation score {cv:.2f}. Under {CV_MEDIUM:.2f} reads as even and under "
+        f"{CV_HIGH:.2f} as very even; higher is fine.)"
+    )
     return SignalResult(
         key=KEY,
         label=LABEL,
         value=cv,
         level=level,
-        explanation=(
-            f"{verdict} Typical sentence: {lo} to {hi} words.{flat} "
-            f"(Variation score {cv:.2f}; under {CV_MEDIUM:.1f} reads as even, higher is fine.)"
-        ),
+        explanation=explanation,
         advice=advice,
         spans=spans,
         details={"mean_length": round(mean, 2), "lengths": lengths},
@@ -139,7 +158,13 @@ def _middle_range(lengths: list[int]) -> tuple[int, int]:
     return round(q[0]), round(q[2])
 
 
-def _longest_run(lengths: list[int], lo: int, hi: int) -> tuple[int, int] | None:
+def _count(n: int) -> str:
+    return {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}.get(n, str(n))
+
+
+def _longest_run(
+    lengths: list[int], lo: int, hi: int, min_run: int = MIN_RUN
+) -> tuple[int, int] | None:
     """Index range of the longest run of sentences whose lengths sit inside ``lo..hi``."""
     best: tuple[int, int] | None = None
     start = None
@@ -148,7 +173,7 @@ def _longest_run(lengths: list[int], lo: int, hi: int) -> tuple[int, int] | None
             start = i if start is None else start
             continue
         if start is not None:
-            if i - start >= MIN_RUN and (best is None or i - start > best[1] - best[0] + 1):
+            if i - start >= min_run and (best is None or i - start > best[1] - best[0] + 1):
                 best = (start, i - 1)
             start = None
     return best

@@ -19,6 +19,7 @@ LABEL = "Passive voice"
 
 DENSITY_MEDIUM = 0.18
 DENSITY_HIGH = 0.30
+NEAR = 0.02  # within two points of a line, the explanation says so
 
 _IRREGULAR = (
     "done gone known seen made taken given written broken stolen chosen driven hidden "
@@ -74,14 +75,22 @@ def compute(sents: list[Sentence]) -> SignalResult:
     else:
         level = "low"
 
+    n = len(spans)
+    cut = DENSITY_HIGH if level == "high" else DENSITY_MEDIUM
+    # Right next to a line, say so: 19% against an 18% line is a close call.
+    near = ""
+    if level != "low" and density - cut < NEAR:
+        near = f", just over the {cut:.0%} line" + (" for high" if level == "high" else "")
+    elif level == "low" and DENSITY_MEDIUM - density < NEAR and n:
+        near = f", just under the {DENSITY_MEDIUM:.0%} line"
     return SignalResult(
         key=KEY,
         label=LABEL,
         value=density,
         level=level,
         explanation=(
-            f"{len(spans)} of {len(sents)} sentence{'s' if len(sents) != 1 else ''} "
-            f"({density:.0%}) use{'s' if len(sents) == 1 else ''} the passive voice "
+            f"{n} of {len(sents)} sentence{'s' if len(sents) != 1 else ''} "
+            f"({density:.0%}{near}) use{'s' if n == 1 else ''} the passive voice "
             f'("was cut" rather than "cut"). This flags above {DENSITY_MEDIUM:.0%}; '
             "news and feature writing usually stays below that."
         ),

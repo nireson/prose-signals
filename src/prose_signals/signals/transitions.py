@@ -55,6 +55,8 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "at the end of the day",
         "let's explore",
         "let's dive",
+        "in a world where",
+        "in a world that",
     ),
     "inflated vocabulary": (
         "delve",
@@ -99,6 +101,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "pays dividends",
         "pay dividends",
         "tirelessly",
+        "palpable",
     ),
     # Ordinary descriptive words that chat models overuse in scene-setting. A travel
     # writer uses them literally, so on their own they never raise the level; they

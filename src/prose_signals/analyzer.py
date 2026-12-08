@@ -31,6 +31,11 @@ def analyze(
     # Headings are titles, not sentences. List items count as sentences for passive
     # voice and perplexity but stay out of the rhythm and opener statistics.
     sents = [s for s in every if s.kind != "heading"]
+    if not sents:
+        # A lone line with no closing punctuation ("hi") looks like a title, but
+        # as the whole input it is a sentence fragment: count it, so the report
+        # doesn't say "1 word, 0 sentences".
+        sents = every = [s._replace(kind="prose") for s in every]
     running = prose(every)
     total_words = word_count(text)
 

@@ -13,7 +13,9 @@ Two things are checked:
    only compared once a text has enough sentences for a percentage to mean
    something.
 2. Repeated first words. Three or more consecutive sentences opening with the
-   same word ("The ... The ... The ...") are flagged wherever they occur.
+   same word ("The ... The ... The ...") are flagged wherever they occur. For
+   common words such as "The" or "It", one run of three is highlighted but
+   takes four in a row, or two separate runs, to raise the level.
 """
 
 from __future__ import annotations
@@ -34,6 +36,12 @@ MIN_SHARE_SENTENCES = 10  # below this, only repeated first words are checked
 THRESHOLDS: dict[str, tuple[float, float]] = {"subject-first": (0.80, 0.90)}
 DEFAULT_THRESHOLDS = (0.50, 0.65)
 RUN_LENGTH = 3
+# Three sentences in a row opening with "The" or "It" are routine in news and
+# reports (a NASA release did it once in 55 sentences). A run of one of these
+# words is highlighted at three, but only raises the level at four, or when the
+# text has two or more such runs.
+COMMON_RUN_WORDS = frozenset("the a an it he she they i we you this there".split())
+COMMON_RUN_LENGTH = 4
 
 PREPOSITIONS = frozenset(
     "in on at for to from with without by of over under before after during through "
@@ -182,7 +190,14 @@ def compute(sents: list[Sentence]) -> SignalResult:
     elif dominant:
         share_level = "medium"
 
-    run_level: Level = "high" if len(runs) >= 2 else ("medium" if runs else "low")
+    strong = [r for r in runs if not _routine(r)]
+    routine = [r for r in runs if _routine(r)]
+    if len(strong) >= 2:
+        run_level: Level = "high"
+    elif strong or len(routine) >= 2:
+        run_level = "medium"
+    else:
+        run_level = "low"
     order = {"low": 0, "medium": 1, "high": 2}
     level: Level = max(share_level, run_level, key=order.__getitem__)
 
@@ -208,6 +223,11 @@ def compute(sents: list[Sentence]) -> SignalResult:
             f'{_count_word(b - a + 1)} sentences in a row start with "{w}"' for a, b, w in runs
         )
         run_text = described[0].upper() + described[1:] + "."
+        if run_level == "low":
+            run_text += (
+                f' A short run of "{routine[0][2]}" is common in news and reports, so on '
+                "its own it doesn't raise the level."
+            )
     elif share_level == "low":
         run_text = "No word opens three sentences in a row."
     else:
@@ -257,6 +277,12 @@ def _repeated_runs(ops: list[_Opener]) -> list[tuple[int, int, str]]:
             runs.append((i, j, ops[i].word))
         i = j + 1
     return runs
+
+
+def _routine(run: tuple[int, int, str]) -> bool:
+    """A three-sentence run of a common word such as "The" (see COMMON_RUN_WORDS)."""
+    a, b, word = run
+    return word.lower() in COMMON_RUN_WORDS and b - a + 1 < COMMON_RUN_LENGTH
 
 
 def _count_word(n: int) -> str:

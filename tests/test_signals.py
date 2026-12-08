@@ -53,6 +53,22 @@ def test_openers_two_runs_is_high() -> None:
     assert r.level == "high"
 
 
+def test_openers_one_short_run_of_the_is_highlighted_but_stays_low() -> None:
+    text = (
+        "Officials met on Monday. The rover landed in a crater. The team cheered. "
+        "The data arrived an hour later. Engineers checked the wheels. Nobody slept much. "
+        "By Friday the first images were out."
+    )
+    r = openers.compute(sentences(text))
+    assert r.level == "low"
+    assert len(r.spans) == 3  # still marked so the writer can see it
+    assert "doesn't raise the level" in r.explanation
+    # A rarer word, or four of a common one, still counts.
+    rare = text.replace("The rover", "Mars rover").replace("The team", "Mars team")
+    rare = rare.replace("The data", "Mars data")
+    assert openers.compute(sentences(rare)).level == "medium"
+
+
 def test_openers_short_first_person_text_is_not_flagged() -> None:
     text = (
         "I've worked as an editor for years. The tools sold as the fix rewrite your prose. "
@@ -164,6 +180,18 @@ def test_passive_density_levels() -> None:
     assert r.level == "high"
     assert len(r.spans) == 3
     assert passive.compute([]).level == "low"
+
+
+def test_passive_wording_near_the_line_and_singular() -> None:
+    sents = ["The vote was delayed."] + ["Nobody knew why." for _ in range(4)]
+    one = sentences(" ".join(sents + ["Staff stayed late."] * 20))
+    r = passive.compute(one)
+    assert "1 of 25 sentences (4%) uses the passive" in r.explanation
+    # 3 of 16 is 19%: just over the 18% line, and the explanation says so.
+    close = sentences(" ".join(["The vote was delayed."] * 3 + ["Nobody knew."] * 13))
+    r = passive.compute(close)
+    assert r.level == "medium"
+    assert "just over the 18% line" in r.explanation
 
 
 def test_transitions_explanation_is_plain() -> None:
@@ -299,10 +327,22 @@ def test_rhythm_flagged_without_flat_window_still_points_somewhere() -> None:
     text = " ".join(" ".join(["Word"] + ["word"] * (n - 1)) + "." for n in lengths)
     r = burstiness.compute(sentences(text))
     assert r.level != "low"
-    assert r.spans == []
-    assert "highlighted" not in r.advice
-    assert "Across the piece most sentences run 16 to 21 words" in r.advice
+    # No run of three in the typical range, so the longest run of two is marked:
+    # an elevated rhythm always has something to click.
+    assert [sp.note for sp in r.spans] == ["2 sentences in a row, all 16 to 21 words long"]
     assert "vary less than" in r.explanation or "about the same length" in r.explanation
+
+
+def test_rhythm_names_both_cutoffs_and_says_when_stretches_raise_it() -> None:
+    text = '"Where are you going?" she asked. "Out," he said. ' + (
+        "He walked to the store and bought some bread for the week. " * 10
+    )
+    r = burstiness.compute(sentences(text))
+    assert r.level == "high"
+    assert r.value >= burstiness.CV_HIGH  # high because of the stretches, not the score
+    assert "Two stretches of 5 same-length sentences raise this to high." in r.explanation
+    assert "about 12 words" in r.explanation and "12 to 12" not in r.explanation
+    assert "Under 0.40" in r.explanation and "under 0.25" in r.explanation
 
 
 def test_rhythm_flagged_by_score_highlights_the_longest_mid_length_run() -> None:
@@ -342,3 +382,9 @@ def test_tacked_on_ensuring_and_new_phrases() -> None:
         "pays dividends",
         "tirelessly",
     ]  # ", ensuring traffic" is ordinary news syntax and is left alone
+
+
+def test_essay_style_phrases_are_on_the_list() -> None:
+    text = "In a world that prizes speed, the tension was palpable. We kept going."
+    r = transitions.compute(text, word_count(text))
+    assert set(r.details["counts"]) == {"in a world that", "palpable"}

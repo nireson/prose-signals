@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 from typing import Any, Literal
@@ -13,6 +14,8 @@ MIN_SENTENCES = 5
 MIN_WORDS = 80
 # Past this many words per sentence on average, the splitter has missed the breaks.
 NO_BREAKS_WORDS = 60
+# ". then" : a sentence end followed by a lowercase start, which the splitter skips.
+_LOWERCASE_START = re.compile(r"[.!?][\"'”’)]*\s+[a-z]")
 
 
 @dataclass(frozen=True)
@@ -99,11 +102,19 @@ class Report:
         if not self.too_short:
             return ""
         if self.no_breaks:
-            return (
+            found = (
                 f"Couldn't find sentence breaks: {self.word_count:,} words came out as "
-                f"{self.sentence_count:,} sentence{'s' if self.sentence_count != 1 else ''}. "
-                f"The signals need at least {MIN_SENTENCES} sentences ending in a period, "
-                "question mark or exclamation mark."
+                f"{self.sentence_count:,} sentence{'s' if self.sentence_count != 1 else ''}."
+            )
+            if len(_LOWERCASE_START.findall(self.text)) >= MIN_SENTENCES:
+                return (
+                    f"{found} Sentences here start with a lowercase letter, and a new "
+                    "sentence is only recognized when it starts with a capital (or a "
+                    "digit) after a period, question mark or exclamation mark."
+                )
+            return (
+                f"{found} The signals need at least {MIN_SENTENCES} sentences that end in a "
+                "period, question mark or exclamation mark and start with a capital letter."
             )
         return (
             f"Too short for a fair read: the signals need at least {MIN_SENTENCES} "
