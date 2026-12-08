@@ -5,11 +5,13 @@ Two things are checked:
 1. Category dominance. Each sentence opening is sorted into a coarse bucket
    (subject-first, prepositional phrase, conjunction, connector such as
    "Moreover", -ly adverb, -ing participle, fronted phrase such as "Inside," or
-   "Now", other). When one bucket covers most sentences, the prose reads
-   templated. Subject-first is the default shape of an English sentence, so it
-   gets a higher bar than the others and on its own never rates above medium.
-   Shares are only compared once a text has enough sentences for a percentage
-   to mean something.
+   "Now", quotation, number, other). When one bucket covers most sentences, the
+   prose reads templated. Subject-first is the default shape of an English
+   sentence: news copy and encyclopedia prose open that way most of the time,
+   and in testing it fired on human text more often than on model drafts. So a
+   subject-first majority is reported but never raises the level. Shares are
+   only compared once a text has enough sentences for a percentage to mean
+   something.
 2. Repeated first words. Three or more consecutive sentences opening with the
    same word ("The ... The ... The ...") are flagged wherever they occur.
 """
@@ -56,10 +58,19 @@ CONNECTORS = frozenset(
     "ultimately instead still also then hence nevertheless nonetheless overall".split()
 )
 NOT_ADVERBS = frozenset({"only", "early", "family", "italy", "july", "reply", "supply"})
+NUMBER_WORDS = frozenset(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy "
+    "eighty ninety hundred thousand million billion dozens hundreds thousands millions "
+    "half".split()
+)
+QUOTES = "\"“‘'"
+# Buckets that never raise the level on their own (see the module docstring).
+NEUTRAL = frozenset({"subject-first"})
 
 ADVICE = (
-    "Recast a few openers so no single pattern dominates: lead with a clause, a place, "
-    "a number, a name or a quote instead of the same subject-first construction."
+    "Recast a few openers so no single pattern dominates: lead with a clause, a place or "
+    "time, a number or a quote, or join two sentences that start the same way."
 )
 
 
@@ -70,6 +81,10 @@ def classify(first_word: str, followed_by_comma: bool = False) -> str:
     "Still, nobody..."): a word set off by a comma is not the subject.
     """
     w = first_word.lower()
+    if w[:1] in QUOTES:
+        return "quote"
+    if w[:1].isdigit() or w.split("-")[0] in NUMBER_WORDS:
+        return "number"
     if w in CONNECTORS:
         return "connector"
     if w in CONJUNCTIONS:
@@ -78,8 +93,6 @@ def classify(first_word: str, followed_by_comma: bool = False) -> str:
         return "prepositional"
     if w in FRONTED:
         return "fronted phrase"
-    if w[:1].isdigit():
-        return "other"
     if followed_by_comma:
         return "fronted phrase"
     if w in DETERMINERS_PRONOUNS:
@@ -101,7 +114,7 @@ class _Opener(NamedTuple):
     category: str
 
 
-_FIRST_WORD = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*")
+_FIRST_WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 
 
 def _openers(sents: list[Sentence]) -> list[_Opener]:
@@ -111,11 +124,10 @@ def _openers(sents: list[Sentence]) -> list[_Opener]:
         if m is None:
             continue
         comma = s.text[m.end() : m.end() + 1] == ","
-        out.append(
-            _Opener(
-                s, m.group(), s.start + m.start(), s.start + m.end(), classify(m.group(), comma)
-            )
-        )
+        quoted = s.text[:1] in QUOTES
+        start = s.start if quoted else s.start + m.start()  # keep the opening quote mark
+        category = "quote" if quoted else classify(m.group(), comma)
+        out.append(_Opener(s, m.group(), start, s.start + m.end(), category))
     return out
 
 
@@ -144,6 +156,9 @@ def compute(sents: list[Sentence]) -> SignalResult:
 
     spans: list[Span] = []
     dominant = share_tested and share > share_medium
+    neutral = top_cat in NEUTRAL
+    if neutral:
+        dominant = False  # reported, but not highlighted or counted (see docstring)
     for k, op in enumerate(ops):
         if k in in_run:
             continue
@@ -155,25 +170,32 @@ def compute(sents: list[Sentence]) -> SignalResult:
     spans.sort(key=lambda sp: sp.start)
 
     share_level: Level = "low"
-    if share_tested and share > share_high:
+    if dominant and share > share_high:
         share_level = "high"
     elif dominant:
-        share_level = "medium"
-    if top_cat == "subject-first" and share_level == "high":
-        # The English default: worth a note, never the strongest flag on its own.
         share_level = "medium"
 
     run_level: Level = "high" if len(runs) >= 2 else ("medium" if runs else "low")
     order = {"low": 0, "medium": 1, "high": 2}
     level: Level = max(share_level, run_level, key=order.__getitem__)
 
-    share_text = (
-        f"{share:.0%} of sentences open {_describe(top_cat)}. "
-        f"Above {share_medium:.0%} reads as templated."
-        if share_tested
-        else f"Too few sentences ({len(ops)}) to judge the mix of openers; "
-        f"that needs {MIN_SHARE_SENTENCES}."
-    )
+    if not share_tested:
+        share_text = (
+            f"Too few sentences ({len(ops)}) to judge the mix of openers; "
+            f"that needs {MIN_SHARE_SENTENCES}."
+        )
+    elif neutral and share <= share_medium:
+        share_text = f"{share:.0%} of sentences open {_describe(top_cat)}, a normal mix."
+    elif neutral:
+        share_text = (
+            f"{share:.0%} of sentences open {_describe(top_cat)}. That is the usual shape "
+            "of an English sentence, so on its own it does not raise the level."
+        )
+    else:
+        share_text = (
+            f"{share:.0%} of sentences open {_describe(top_cat)}. "
+            f"Above {share_medium:.0%} reads as templated."
+        )
     if runs:
         described = "; ".join(
             f'{_count_word(b - a + 1)} sentences in a row start with "{w}"' for a, b, w in runs
@@ -211,6 +233,8 @@ def _describe(cat: str) -> str:
         "adverb": "with an -ly adverb",
         "participle": "with an -ing word",
         "fronted phrase": 'with a fronted phrase such as "Inside,"',
+        "quote": "with a quotation",
+        "number": "with a number",
     }.get(cat, "the same way")
 
 

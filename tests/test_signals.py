@@ -61,12 +61,45 @@ def test_openers_short_first_person_text_is_not_flagged() -> None:
     assert openers.compute(sentences(text)).level == "low"
 
 
-def test_openers_subject_first_alone_caps_at_medium() -> None:
+def test_openers_subject_first_alone_does_not_raise_the_level() -> None:
     text = " ".join(f"{w} said the plan was fine." for w in "She He They We It I".split() * 2)
     r = openers.compute(sentences(text))
     assert r.value == 1.0
-    assert r.level == "medium"
-    assert "templated" in r.explanation
+    assert r.level == "low"
+    assert r.spans == []
+    assert "usual shape" in r.explanation
+
+
+def test_openers_news_brief_with_quotes_names_and_numbers_stays_low() -> None:
+    text = (
+        "The county board voted 4-1 on Tuesday to close the Elm Street branch library. "
+        "It was not a surprise. Thirty-one people spoke. Most of them wanted it kept open. "
+        '"My kids learned to read in that building," said Dana Ruiz. '
+        "She held up a library card from 1994. "
+        '"You can\u2019t move that to a website." Board chair Tom Haley said the county '
+        "could not justify the cost. The money will go to longer weekend hours downtown. "
+        "Haley called it a hard choice. Commissioner Lena Ortiz called it a cut. "
+        "The building is owned by the county."
+    )
+    sents = sentences(text)
+    r = openers.compute(sents)
+    assert r.level == "low"
+    assert r.details["categories"]["quote"] == 2
+    assert r.details["categories"]["number"] == 1
+    assert "a name" not in r.advice  # names count as subjects, so the advice must not suggest them
+
+
+def test_openers_keep_hyphenated_words_and_quote_marks() -> None:
+    text = (
+        "Thirty-one people spoke. Thirty-one more wrote in. Thirty-one is a lot. "
+        '"Nobody expected that," she said. Then it ended.'
+    )
+    r = openers.compute(sentences(text))
+    marked = [text[sp.start : sp.end] for sp in r.spans]
+    assert marked == ["Thirty-one", "Thirty-one", "Thirty-one"]
+    ops = openers._openers(sentences(text))
+    assert text[ops[3].start : ops[3].end] == '"Nobody'
+    assert ops[3].category == "quote"
 
 
 def test_openers_fronted_phrases_are_not_subject_first() -> None:
@@ -74,7 +107,8 @@ def test_openers_fronted_phrases_are_not_subject_first() -> None:
     assert openers.classify("Now") == "fronted phrase"
     assert openers.classify("As") == "conjunction"
     assert openers.classify("Still", followed_by_comma=True) == "connector"
-    assert openers.classify("1932") == "other"
+    assert openers.classify("1932") == "number"
+    assert openers.classify("Thirty-one") == "number"
 
 
 def test_openers_classifies_buckets() -> None:
@@ -135,13 +169,19 @@ def test_passive_density_levels() -> None:
 def test_transitions_explanation_is_plain() -> None:
     once = "Furthermore, the plan works. Additionally, it is cheap."
     r = transitions.compute(once, word_count(once))
-    assert r.explanation.startswith("2 stock phrases in 8 words, about one every 50 words")
+    # Under 100 words a rate would contradict the word count, so none is given.
+    assert r.explanation.startswith("2 stock phrases in 8 words, too short to give a fair rate")
+    assert "every 50 words" not in r.explanation
     assert "per 1,000" not in r.explanation
     assert "x2" not in r.explanation
 
     twice = "Furthermore, the plan works. Furthermore, it is cheap."
     r = transitions.compute(twice, word_count(twice))
-    assert '"furthermore" x2' in r.explanation
+    assert '"Furthermore" x2' in r.explanation
+
+    long = once + " The rest of the piece is plain." * 25
+    r = transitions.compute(long, word_count(long))
+    assert "about one every 92 words" in r.explanation
 
     none = "The council voted on Tuesday."
     assert transitions.compute(none, word_count(none)).explanation == "No stock phrases found."
@@ -199,25 +239,58 @@ def test_transitions_pattern_rules() -> None:
         "The story reminds us that people care."
     )
     r = transitions.compute(text, word_count(text))
-    assert set(r.details["counts"]) == {
-        '"not just X, but Y"',
-        '"simple yet profound" pair',
-        '"proving that" closer',
-        '"reminds us that"',
-    }
-    proving = next(s for s in r.spans if "closer" in s.note)
-    assert text[proving.start : proving.end] == "proving"
+    assert set(r.details["counts"]) == set(transitions.RULE_LABELS)
+    proving = next(s for s in r.spans if "ing that" in s.note)
+    assert text[proving.start : proving.end] == "proving that"
+    assert proving.note.startswith('"proving that"')  # the note quotes the words matched
 
     semicolon = "This lease isn\u2019t just about fixing a roof; it is about the town."
     r = transitions.compute(semicolon, word_count(semicolon))
     assert semicolon[r.spans[0].start : r.spans[0].end].startswith("isn\u2019t just")
 
+    pronoun = "You are not just upgrading software; you are future-planning."
+    r = transitions.compute(pronoun, word_count(pronoun))
+    assert 'a "not just X, but Y" contrast' in r.details["counts"]
+
 
 def test_transitions_trim_function_words_from_highlight() -> None:
     text = "Newsrooms navigate the new rules."
     r = transitions.compute(text, word_count(text))
-    assert r.details["counts"] == {"navigate the": 1}
     assert text[r.spans[0].start : r.spans[0].end] == "navigate"
+    assert r.spans[0].note.startswith('"navigate"')  # the note names what is marked
+
+    text = "It is a testament to the staff. Furthermore, it works."
+    r = transitions.compute(text, word_count(text))
+    assert '"a testament"' in r.explanation
+    assert any(sp.note == 'stock phrase "a testament"' for sp in r.spans)
+
+
+def test_transitions_one_stray_phrase_stays_low() -> None:
+    from prose_signals.samples import load_sample
+
+    text = load_sample("field-notes").replace("hardware store", "vibrant hardware store", 1)
+    assert "vibrant" in text
+    r = transitions.compute(text, word_count(text))
+    assert r.level == "low"
+
+    short = "Furthermore, the river rose."
+    assert transitions.compute(short, word_count(short)).level == "low"
+
+
+def test_transitions_descriptive_words_count_only_with_stronger_ones() -> None:
+    travel = (
+        "The pilot knows how to navigate the channel. A landscape painter works on deck. "
+        "The town was a bustling mill stop. Her palette was vibrant."
+    )
+    r = transitions.compute(travel, word_count(travel))
+    assert r.level == "low"
+    assert len(r.spans) == 4  # still marked, so the writer can see them
+    assert "only count alongside" in r.explanation
+
+    model = travel + " Furthermore, the future is bright. Moreover, it matters."
+    r = transitions.compute(model, word_count(model))
+    assert sum(r.details["counts"].values()) == 6
+    assert r.level == "high"
 
 
 def test_rhythm_flagged_without_flat_window_still_points_somewhere() -> None:

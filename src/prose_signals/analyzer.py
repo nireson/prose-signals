@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable
 
-from .models import Report
+from .models import MIN_SENTENCES, MIN_WORDS, Report
 from .signals import burstiness, openers, passive, perplexity, transitions
-from .text import sentences, word_count
+from .text import prose, sentences, word_count
 
 _default_scorer: perplexity.Scorer | None = None
 
@@ -27,12 +27,16 @@ def analyze(
     scorer implies ``use_perplexity``. ``extra_phrases`` adds your own entries to
     the stock-phrase list, such as a publication's house list of tired phrases.
     """
-    sents = sentences(text)
+    every = sentences(text)
+    # Headings are titles, not sentences. List items count as sentences for passive
+    # voice and perplexity but stay out of the rhythm and opener statistics.
+    sents = [s for s in every if s.kind != "heading"]
+    running = prose(every)
     total_words = word_count(text)
 
     results = [
-        burstiness.compute(sents),
-        openers.compute(sents),
+        burstiness.compute(running),
+        openers.compute(running),
         transitions.compute(text, total_words, extra_phrases),
         passive.compute(sents),
     ]
@@ -52,6 +56,10 @@ def analyze(
         for sig in results:
             if sig.level == "low":
                 sig.measured = False
+                sig.explanation = (
+                    f"Not enough text to measure this fairly. It needs at least {MIN_SENTENCES} "
+                    f"sentences and {MIN_WORDS} words."
+                )
     return report
 
 

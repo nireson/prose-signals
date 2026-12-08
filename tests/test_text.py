@@ -37,3 +37,42 @@ def test_words_handle_contractions() -> None:
 def test_initials_before_a_name_do_not_split() -> None:
     got = [s.text for s in sentences("Analysts at J.P. Morgan were surprised. They sold.")]
     assert got == ["Analysts at J.P. Morgan were surprised.", "They sold."]
+
+
+def test_headings_and_list_items_are_tagged() -> None:
+    text = (
+        "## Security\n\nThe data is encrypted. Backups run nightly.\n\n"
+        "Access anywhere\n\n"
+        "- Log in from a phone\n- Share files with your accountant\n"
+        "1. Pick a plan.\n2. Move your records.\n\n"
+        "**Bottom line**\n\nIt works."
+    )
+    got = [(s.text, s.kind) for s in sentences(text)]
+    assert got == [
+        ("Security", "heading"),
+        ("The data is encrypted.", "prose"),
+        ("Backups run nightly.", "prose"),
+        ("Access anywhere", "heading"),
+        ("Log in from a phone", "item"),
+        ("Share files with your accountant", "item"),
+        ("Pick a plan.", "item"),
+        ("Move your records.", "item"),
+        ("**Bottom line**", "heading"),
+        ("It works.", "prose"),
+    ]
+    for s in sentences(text):
+        assert text[s.start : s.end] == s.text
+
+
+def test_headings_do_not_hide_flat_rhythm() -> None:
+    from prose_signals import analyze
+    from prose_signals.samples import load_sample
+
+    plain = load_sample("stock-explainer")
+    paragraphs = plain.split("\n\n")
+    titles = ["## Why it matters", "The bigger picture", "**Looking ahead**", "What comes next"]
+    headed = "\n\n".join(f"{t}\n\n{p}" for t, p in zip(titles, paragraphs, strict=False))
+    base, with_heads = analyze(plain), analyze(headed)
+    assert with_heads.sentence_count == base.sentence_count
+    assert with_heads.signals[0].value == base.signals[0].value < 0.40
+    assert with_heads.signals[0].level == base.signals[0].level != "low"

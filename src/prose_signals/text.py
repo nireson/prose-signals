@@ -31,6 +31,10 @@ class Sentence(NamedTuple):
     start: int
     end: int
     text: str
+    # "prose" for running text, "heading" for a title line, "item" for a list item.
+    # Rhythm and opener statistics use prose only: a two-word heading is not a short
+    # sentence, and a bullet is not part of a paragraph's rhythm.
+    kind: str = "prose"
 
 
 def _is_abbreviation(text: str, dot_pos: int) -> bool:
@@ -69,19 +73,67 @@ _COMMON_OPENERS = frozenset(
 )
 
 
+_HEADING_MARK = re.compile(r"#{1,6}\s+")
+_LIST_MARK = re.compile(r"(?:[-*\u2022]|\d{1,3}[.)])\s+")
+_CLOSING = tuple(".!?:;\"'\u201d\u2019)")
+HEADING_MAX_WORDS = 8
+
+
 def sentences(text: str) -> list[Sentence]:
     """Split ``text`` into sentences with exact character offsets.
 
-    Paragraph breaks (blank lines) always end a sentence, so headings and list
-    items without terminal punctuation do not run into the next line.
+    Paragraph breaks (blank lines) always end a sentence. Markdown headings
+    ("## Security"), list items ("- ...", "1. ...") and short title lines that
+    stand alone without closing punctuation (as pasted from a chat window) get
+    their own entries, tagged with ``kind`` so the rhythm and opener checks can
+    leave them out. Their offsets skip the marker, so highlights still line up.
     """
     out: list[Sentence] = []
     for para in re.finditer(r"[^\n]+(?:\n(?!\s*\n)[^\n]+)*", text):
-        _split_block(text, para.start(), para.end(), out)
+        for start, end, kind in _runs(text, para.start(), para.end()):
+            if kind == "heading":
+                _emit(text, start, end, out, "heading")
+            else:
+                _split_block(text, start, end, out, kind)
     return out
 
 
-def _split_block(text: str, start: int, end: int, out: list[Sentence]) -> None:
+def _runs(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
+    """Cut a paragraph into prose, heading and list-item runs (offsets past any marker)."""
+    runs: list[tuple[int, int, str]] = []
+    for line in re.finditer(r"[^\n]+", text[start:end]):
+        a, b = start + line.start(), start + line.end()
+        body = line.group()
+        stripped = body.lstrip()
+        lead = len(body) - len(stripped)
+        if m := _HEADING_MARK.match(stripped):
+            runs.append((a + lead + m.end(), b, "heading"))
+        elif m := _LIST_MARK.match(stripped):
+            runs.append((a + lead + m.end(), b, "item"))
+        elif runs and runs[-1][2] == "item" and lead:
+            runs[-1] = (runs[-1][0], b, "item")  # indented continuation of a list item
+        elif runs and runs[-1][2] == "prose":
+            runs[-1] = (runs[-1][0], b, "prose")
+        else:
+            runs.append((a, b, "prose"))
+    if len(runs) == 1 and runs[0][2] == "prose":
+        a, b, _ = runs[0]
+        if _looks_like_title(text[a:b]):
+            runs[0] = (a, b, "heading")
+    return runs
+
+
+def _looks_like_title(block: str) -> bool:
+    """A short line with no closing punctuation, alone in its paragraph: "Access anywhere"."""
+    line = block.strip().strip("*_").strip()
+    return (
+        "\n" not in line
+        and 0 < len(words(line)) < HEADING_MAX_WORDS
+        and not line.endswith(_CLOSING)
+    )
+
+
+def _split_block(text: str, start: int, end: int, out: list[Sentence], kind: str = "prose") -> None:
     cursor = start
     block = text[start:end]
     for m in _BOUNDARY.finditer(block):
@@ -91,18 +143,23 @@ def _split_block(text: str, start: int, end: int, out: list[Sentence]) -> None:
         nxt = _NEXT_START.match(text, stop, end)
         if nxt is None:
             continue
-        _emit(text, cursor, stop, out)
+        _emit(text, cursor, stop, out, kind)
         cursor = stop
-    _emit(text, cursor, end, out)
+    _emit(text, cursor, end, out, kind)
 
 
-def _emit(text: str, a: int, b: int, out: list[Sentence]) -> None:
+def _emit(text: str, a: int, b: int, out: list[Sentence], kind: str = "prose") -> None:
     while a < b and text[a].isspace():
         a += 1
     while b > a and text[b - 1].isspace():
         b -= 1
     if a < b:
-        out.append(Sentence(a, b, text[a:b]))
+        out.append(Sentence(a, b, text[a:b], kind))
+
+
+def prose(sents: list[Sentence]) -> list[Sentence]:
+    """Only the running-text sentences: no headings or list items."""
+    return [s for s in sents if s.kind == "prose"]
 
 
 def words(text: str) -> list[str]:

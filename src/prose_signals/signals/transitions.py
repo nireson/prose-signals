@@ -13,6 +13,10 @@ regular expressions, listed in ``PATTERN_RULES`` below.
 The list is intentionally short and editable, and callers can add their own
 (a publication's house list, say) through ``extra_phrases``. Every phrase here
 is common in human writing too; the signal is about density, not presence.
+Two guards keep it from flagging human prose on thin evidence: a single hit
+never raises the level, and plain descriptive words ("vibrant", "bustling",
+"landscape") are highlighted but only counted when a stronger stock phrase is
+also present.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "in summary",
         "ultimately",
         "that said",
+        "first and foremost",
     ),
     "throat-clearing": (
         "it's important to note",
@@ -60,20 +65,22 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "underscores",
         "leverage",
         "leveraging",
-        "navigate the",
-        "navigating the",
         "ever-evolving",
         "rapidly evolving",
         "pivotal",
         "multifaceted",
         "a testament to",
         "game-changer",
+        "game changer",
+        "future-proof",
+        "future-proofing",
+        "peace of mind",
+        "take the leap",
         "robust",
         "seamless",
         "seamlessly",
         "transformative",
         "paramount",
-        "landscape",
         "fabric of",
         "ripple effect",
         "ripple effects",
@@ -88,31 +95,46 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "serves as a reminder",
         "in an era of",
         "beacon of",
+    ),
+    # Ordinary descriptive words that chat models overuse in scene-setting. A travel
+    # writer uses them literally, so on their own they never raise the level; they
+    # count only when the text also has a stronger stock phrase.
+    "scenery": (
+        "landscape",
+        "navigate the",
+        "navigating the",
         "bustling",
         "nestled",
         "vibrant",
     ),
 }
+WEAK = frozenset(PHRASES["scenery"])
 
-# Constructions rather than fixed phrases. Each is (label shown to the writer, regex).
+# Constructions rather than fixed phrases. Each is (description shown to the writer,
+# regex). The writer sees the words that matched plus this description.
 _WORD = r"[\w'’-]+"
+_RESTART = (
+    r"(?:but|(?:it|this|that|they|you|we)['’](?:s|re)|(?:it|this|that|he|she) is|"
+    r"(?:they|you|we) are)"
+)
 PATTERN_RULES: tuple[tuple[str, str], ...] = (
     (
-        '"not just X, but Y"',
+        'a "not just X, but Y" contrast',
         r"\b(?:not|[a-z]+n['’]t) (?:just|merely|only|simply) "
-        + rf"{_WORD}(?: {_WORD}){{0,7}}[,;]? (?:but|it['’]s|it is|they['’]re|they are)\b",
+        + rf"{_WORD}(?: {_WORD}){{0,7}}[,;]? {_RESTART}\b",
     ),
     (
-        '"simple yet profound" pair',
+        'a "simple yet profound" pair',
         r"\b[a-z]+ yet (?:profound|powerful|meaningful|significant|elegant|effective|vital|"
         r"essential|enduring|transformative)\b",
     ),
     (
-        '"proving that" closer',
+        'a tacked-on ", ...ing that" clause',
         r"(?<=, )(?:proving|reminding us|underscoring|highlighting|signaling|demonstrating) that\b",
     ),
-    ('"reminds us that"', r"\breminds? us(?: all)? that\b"),
+    ('a "reminds us that" line', r"\breminds? us(?: all)? that\b"),
 )
+RULE_LABELS = frozenset(label for label, _ in PATTERN_RULES)
 
 RATE_MEDIUM = 3.0  # hits per 1,000 words
 RATE_HIGH = 6.0
@@ -163,42 +185,68 @@ def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> S
     for h in hits:
         if not kept or h[0] >= kept[-1][1]:
             kept.append(h)
-    hits = kept
+    # Trim trailing function words so the highlight, the note and the summary all
+    # name the same words the writer sees marked.
+    hits = [
+        (a, b if phrase in RULE_LABELS else _trimmed_end(text, a, b), phrase)
+        for a, b, phrase in kept
+    ]
+
+    strong = [h for h in hits if h[2] not in WEAK]
+    weak = [h for h in hits if h[2] in WEAK]
+    counted = hits if strong else []
 
     counts: dict[str, int] = {}
-    for _, _, phrase in hits:
+    shown_as: dict[str, str] = {}
+    for a, b, phrase in counted:
         counts[phrase] = counts.get(phrase, 0) + 1
+        shown_as.setdefault(phrase, _display(text[a:b], phrase))
 
-    rate = len(hits) / max(total_words, MIN_DENOMINATOR) * 1000
-
-    spans = [Span(a, _trimmed_end(text, a, b), _note(phrase)) for a, b, phrase in hits]
+    rate = len(counted) / max(total_words, MIN_DENOMINATOR) * 1000
+    spans = [Span(a, b, _note(text[a:b], phrase, counted=bool(strong))) for a, b, phrase in hits]
 
     level: Level
     repeat = max(counts.values(), default=0)
-    if rate > RATE_HIGH or repeat >= 3:
+    if len(counted) < 2:
+        level = "low"  # one stray phrase says nothing, however short the text
+    elif rate > RATE_HIGH or repeat >= 3:
         level = "high"
     elif rate > RATE_MEDIUM or repeat >= 2:
         level = "medium"
     else:
         level = "low"
 
-    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    shown = ranked[:6]
-    more = len(ranked) - len(shown)
-    tail = f", and {more} more" if more else ""
-    if not hits:
+    rule = (
+        f"This flags more than one every {round(1000 / RATE_MEDIUM)} words, "
+        "or any phrase used twice."
+    )
+    if not counted:
         summary = "No stock phrases found."
+        if weak:
+            names = ", ".join(dict.fromkeys(_display(text[a:b], p) for a, b, p in weak))
+            summary = (
+                f"No stock phrases found. Also marked: {names}. Words like these are "
+                "common in ordinary description, so they only count alongside other "
+                "stock phrases."
+            )
     else:
-        n = len(hits)
-        listed = ", ".join(f"{_quoted(p)} x{c}" if c > 1 else _quoted(p) for p, c in shown)
-        every = round(max(total_words, MIN_DENOMINATOR) / n)
-        pace = f"about one every {every} words" if every > 1 else "nearly every word"
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        shown = ranked[:6]
+        more = len(ranked) - len(shown)
+        tail = f", and {more} more" if more else ""
+        n = len(counted)
+        listed = ", ".join(_listed(shown_as[p], p, c) for p, c in shown)
+        if total_words < MIN_DENOMINATOR:
+            pace = "too short to give a fair rate"
+        else:
+            every = round(total_words / n)
+            pace = f"about one every {every} words" if every > 1 else "nearly every word"
         summary = (
             f"{n} stock phrase{'s' if n != 1 else ''} in {total_words:,} "
-            f"word{'s' if total_words != 1 else ''}, {pace}: {listed}{tail}. "
-            f"This flags more than one every {round(1000 / RATE_MEDIUM)} words, "
-            "or any phrase used twice."
+            f"word{'s' if total_words != 1 else ''}, {pace}: {listed}{tail}. {rule}"
         )
+        if n == 1:
+            summary += " One phrase on its own does not raise the level."
     return SignalResult(
         key=KEY,
         label=LABEL,
@@ -211,12 +259,29 @@ def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> S
     )
 
 
-def _quoted(phrase: str) -> str:
-    """Fixed phrases get quotes; pattern-rule labels already carry their own."""
-    return phrase if phrase.startswith('"') else f'"{phrase}"'
+def _listed(shown: str, phrase: str, count: int) -> str:
+    if count == 1:
+        return shown
+    # Two different "not just" sentences are the same construction, not the same words.
+    return f"{phrase} x{count}" if phrase in RULE_LABELS else f"{shown} x{count}"
 
 
-def _note(phrase: str) -> str:
-    if phrase.startswith('"'):
-        return f"stock construction {phrase}"
-    return f'stock phrase "{phrase}"'
+def _display(matched: str, phrase: str) -> str:
+    """The words as they appear in the text, quoted; long pattern matches are shortened."""
+    words = " ".join(matched.split())
+    if phrase in RULE_LABELS:
+        parts = words.split()
+        if len(parts) > 8:
+            words = " ".join(parts[:4]) + " ... " + " ".join(parts[-2:])
+    return f'"{words}"'
+
+
+def _note(matched: str, phrase: str, counted: bool = True) -> str:
+    if phrase in RULE_LABELS:
+        return f"{_display(matched, phrase)}, {phrase}"
+    if phrase in WEAK and not counted:
+        return (
+            f"{_display(matched, phrase)}, a descriptive word that only counts "
+            "alongside other stock phrases"
+        )
+    return f"stock phrase {_display(matched, phrase)}"
