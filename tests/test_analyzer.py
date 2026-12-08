@@ -65,3 +65,17 @@ def test_extra_phrases_extend_the_list() -> None:
     text = "We are thrilled to share this update. The update ships today."
     counts = analyze(text, extra_phrases=["thrilled to share"]).signals[2].details["counts"]
     assert counts == {"thrilled to share": 1}
+
+
+def test_short_text_never_reports_a_reassuring_low() -> None:
+    r = analyze("I went home. It was late. The dog barked.")
+    assert r.too_short
+    assert all(not s.measured for s in r.signals if s.level == "low")
+    d = r.to_dict()
+    assert all(s["measured"] is False for s in d["signals"])
+
+
+def test_short_text_keeps_what_did_fire() -> None:
+    r = analyze("Furthermore, it works. Moreover, it is cheap.")
+    stock = next(s for s in r.signals if s.key == "transitions")
+    assert r.too_short and stock.measured and stock.level != "low"

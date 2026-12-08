@@ -135,7 +135,8 @@ def test_passive_density_levels() -> None:
 def test_transitions_explanation_is_plain() -> None:
     once = "Furthermore, the plan works. Additionally, it is cheap."
     r = transitions.compute(once, word_count(once))
-    assert r.explanation.startswith("2 stock phrases (")
+    assert r.explanation.startswith("2 stock phrases in 8 words, about one every 50 words")
+    assert "per 1,000" not in r.explanation
     assert "x2" not in r.explanation
 
     twice = "Furthermore, the plan works. Furthermore, it is cheap."
@@ -173,3 +174,79 @@ def test_passive_skips_states_and_feelings() -> None:
     ]:
         assert not passive.is_passive(s), s
     assert passive.is_passive("The bridge was built in 1932.")
+
+
+def test_transitions_match_curly_apostrophes() -> None:
+    straight = "It's important to note that the council met. In today's climate, that matters."
+    curly = straight.replace("'", "\u2019")
+    r_straight = transitions.compute(straight, word_count(straight))
+    r_curly = transitions.compute(curly, word_count(curly))
+    assert r_curly.details["counts"] == r_straight.details["counts"]
+    assert len(r_curly.spans) == 2
+    assert curly[r_curly.spans[0].start : r_curly.spans[0].end] == "It\u2019s important to note"
+
+
+def test_extra_phrases_accept_curly_apostrophes() -> None:
+    text = "We\u2019re thrilled to share this. We're thrilled to share that."
+    r = transitions.compute(text, word_count(text), ["we\u2019re thrilled"])
+    assert r.details["counts"] == {"we're thrilled": 2}
+
+
+def test_transitions_pattern_rules() -> None:
+    text = (
+        "The library is not merely a building or a garden, but a bridge. "
+        "Its design is simple yet profound. The town grew, proving that small places matter. "
+        "The story reminds us that people care."
+    )
+    r = transitions.compute(text, word_count(text))
+    assert set(r.details["counts"]) == {
+        '"not just X, but Y"',
+        '"simple yet profound" pair',
+        '"proving that" closer',
+        '"reminds us that"',
+    }
+    proving = next(s for s in r.spans if "closer" in s.note)
+    assert text[proving.start : proving.end] == "proving"
+
+    semicolon = "This lease isn\u2019t just about fixing a roof; it is about the town."
+    r = transitions.compute(semicolon, word_count(semicolon))
+    assert semicolon[r.spans[0].start : r.spans[0].end].startswith("isn\u2019t just")
+
+
+def test_transitions_trim_function_words_from_highlight() -> None:
+    text = "Newsrooms navigate the new rules."
+    r = transitions.compute(text, word_count(text))
+    assert r.details["counts"] == {"navigate the": 1}
+    assert text[r.spans[0].start : r.spans[0].end] == "navigate"
+
+
+def test_rhythm_flagged_without_flat_window_still_points_somewhere() -> None:
+    # Even lengths overall (variation under 0.40) but no 5-sentence window within 20%.
+    lengths = [14, 20, 17, 23, 15, 21, 18, 24, 16, 19]
+    text = " ".join(" ".join(["Word"] + ["word"] * (n - 1)) + "." for n in lengths)
+    r = burstiness.compute(sentences(text))
+    assert r.level != "low"
+    assert r.spans == []
+    assert "highlighted" not in r.advice
+    assert "Across the piece most sentences run 16 to 21 words" in r.advice
+    assert "vary less than" in r.explanation or "about the same length" in r.explanation
+
+
+def test_rhythm_flagged_by_score_highlights_the_longest_mid_length_run() -> None:
+    lengths = [10, 18, 19, 17, 28, 12, 26, 11, 24, 18]
+    text = " ".join(" ".join(["Word"] + ["word"] * (n - 1)) + "." for n in lengths)
+    sents = sentences(text)
+    r = burstiness.compute(sents)
+    assert r.level != "low"
+    assert len(r.spans) == 1
+    assert (r.spans[0].start, r.spans[0].end) == (sents[1].start, sents[3].end)
+    assert "highlighted" in r.explanation
+
+
+def test_rhythm_one_flat_stretch_in_varied_text_stays_low() -> None:
+    lengths = [12, 12, 12, 12, 12, 3, 30, 5, 28, 4, 25, 6]
+    text = " ".join(" ".join(["Word"] + ["word"] * (n - 1)) + "." for n in lengths)
+    r = burstiness.compute(sentences(text))
+    assert r.value >= burstiness.CV_MEDIUM
+    assert r.level == "low"
+    assert len(r.spans) == 1

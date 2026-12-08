@@ -167,22 +167,28 @@ def compute(sents: list[Sentence]) -> SignalResult:
     order = {"low": 0, "medium": 1, "high": 2}
     level: Level = max(share_level, run_level, key=order.__getitem__)
 
-    parts = []
-    if share_tested:
-        parts.append(
-            f"{share:.0%} of sentences open {_describe(top_cat)}. "
-            f"Above {share_medium:.0%} reads as templated."
-        )
-    else:
-        parts.append(
-            f"Too few sentences ({len(ops)}) to judge the mix of openers; "
-            f"that needs {MIN_SHARE_SENTENCES}."
-        )
+    share_text = (
+        f"{share:.0%} of sentences open {_describe(top_cat)}. "
+        f"Above {share_medium:.0%} reads as templated."
+        if share_tested
+        else f"Too few sentences ({len(ops)}) to judge the mix of openers; "
+        f"that needs {MIN_SHARE_SENTENCES}."
+    )
     if runs:
-        described = "; ".join(f'{b - a + 1} in a row start with "{w}"' for a, b, w in runs)
-        parts.append(f"Repeated first words: {described}.")
+        described = "; ".join(
+            f'{_count_word(b - a + 1)} sentences in a row start with "{w}"' for a, b, w in runs
+        )
+        run_text = described[0].upper() + described[1:] + "."
     elif share_level == "low":
-        parts.append("No word opens three sentences in a row.")
+        run_text = "No word opens three sentences in a row."
+    else:
+        run_text = ""
+    # Lead with whatever set the level, so the first sentence explains the badge.
+    if runs and order[run_level] >= order[share_level]:
+        parts = [run_text, share_text]
+    else:
+        parts = [share_text, run_text]
+    parts = [p for p in parts if p]
 
     return SignalResult(
         key=KEY,
@@ -220,3 +226,8 @@ def _repeated_runs(ops: list[_Opener]) -> list[tuple[int, int, str]]:
             runs.append((i, j, ops[i].word))
         i = j + 1
     return runs
+
+
+def _count_word(n: int) -> str:
+    words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+    return words.get(n, str(n))

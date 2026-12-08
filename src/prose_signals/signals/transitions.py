@@ -1,9 +1,14 @@
-"""Stock transitions and AI-favored phrasing.
+"""Stock phrases: tired connectors, filler and AI-favored phrasing.
 
 Editors and detector vendors both point to the same handful of connectors and
 filler phrases that chat models reach for. This signal counts them (as whole
-words, case-insensitive), reports a rate per 1,000 words, and flags the
-sentences that contain them.
+words, case-insensitive, with straight or curly apostrophes), reports how often
+they turn up, and highlights each one.
+
+Besides the fixed list there are a few pattern rules for constructions rather
+than words: the "not just X, but Y" contrast, "simple yet profound" pairs, and
+a closing ", proving that..." or "reminds us that..." clause. They are plain
+regular expressions, listed in ``PATTERN_RULES`` below.
 
 The list is intentionally short and editable, and callers can add their own
 (a publication's house list, say) through ``extra_phrases``. Every phrase here
@@ -18,7 +23,7 @@ from collections.abc import Iterable
 from ..models import Level, SignalResult, Span
 
 KEY = "transitions"
-LABEL = "Stock transitions"
+LABEL = "Stock phrases"
 
 PHRASES: dict[str, tuple[str, ...]] = {
     "connector": (
@@ -82,8 +87,32 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "signals a shift",
         "serves as a reminder",
         "in an era of",
+        "beacon of",
+        "bustling",
+        "nestled",
+        "vibrant",
     ),
 }
+
+# Constructions rather than fixed phrases. Each is (label shown to the writer, regex).
+_WORD = r"[\w'’-]+"
+PATTERN_RULES: tuple[tuple[str, str], ...] = (
+    (
+        '"not just X, but Y"',
+        r"\b(?:not|[a-z]+n['’]t) (?:just|merely|only|simply) "
+        + rf"{_WORD}(?: {_WORD}){{0,7}}[,;]? (?:but|it['’]s|it is|they['’]re|they are)\b",
+    ),
+    (
+        '"simple yet profound" pair',
+        r"\b[a-z]+ yet (?:profound|powerful|meaningful|significant|elegant|effective|vital|"
+        r"essential|enduring|transformative)\b",
+    ),
+    (
+        '"proving that" closer',
+        r"(?<=, )(?:proving|reminding us|underscoring|highlighting|signaling|demonstrating) that\b",
+    ),
+    ('"reminds us that"', r"\breminds? us(?: all)? that\b"),
+)
 
 RATE_MEDIUM = 3.0  # hits per 1,000 words
 RATE_HIGH = 6.0
@@ -96,10 +125,21 @@ ADVICE = (
 
 
 def _pattern(phrase: str) -> re.Pattern[str]:
-    return re.compile(r"(?<![\w-])" + re.escape(phrase) + r"(?![\w-])", re.I)
+    """Whole-phrase, case-insensitive; an apostrophe matches straight or curly quotes."""
+    body = re.escape(phrase.replace("’", "'").replace("‘", "'")).replace("'", "['’‘]")
+    return re.compile(r"(?<![\w-])" + body + r"(?![\w-])", re.I)
 
 
 _PATTERNS = [(phrase, _pattern(phrase)) for phrases in PHRASES.values() for phrase in phrases]
+_PATTERNS += [(label, re.compile(rx, re.I)) for label, rx in PATTERN_RULES]
+
+# Trailing function words are part of a phrase ("navigate the") but not worth tinting.
+_TRAILING = re.compile(r"(?:\s+(?:the|of|to|a|an|that))+$", re.I)
+
+
+def _trimmed_end(text: str, start: int, end: int) -> int:
+    m = _TRAILING.search(text, start, end)
+    return m.start() if m and m.start() > start else end
 
 
 def load_phrase_file(path: str) -> list[str]:
@@ -111,9 +151,8 @@ def load_phrase_file(path: str) -> list[str]:
 
 def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> SignalResult:
     known = {p for p, _ in _PATTERNS}
-    patterns = _PATTERNS + [
-        (p.lower(), _pattern(p)) for p in dict.fromkeys(extra_phrases) if p.lower() not in known
-    ]
+    extra = (p.strip().lower().replace("’", "'") for p in extra_phrases)
+    patterns = _PATTERNS + [(p, _pattern(p)) for p in dict.fromkeys(extra) if p and p not in known]
     hits: list[tuple[int, int, str]] = []
     for phrase, pat in patterns:
         hits.extend((m.start(), m.end(), phrase) for m in pat.finditer(text))
@@ -132,7 +171,7 @@ def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> S
 
     rate = len(hits) / max(total_words, MIN_DENOMINATOR) * 1000
 
-    spans = [Span(a, b, f'stock phrase "{phrase}"') for a, b, phrase in hits]
+    spans = [Span(a, _trimmed_end(text, a, b), _note(phrase)) for a, b, phrase in hits]
 
     level: Level
     repeat = max(counts.values(), default=0)
@@ -151,10 +190,14 @@ def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> S
         summary = "No stock phrases found."
     else:
         n = len(hits)
-        listed = ", ".join(f'"{p}" x{c}' if c > 1 else f'"{p}"' for p, c in shown)
+        listed = ", ".join(f"{_quoted(p)} x{c}" if c > 1 else _quoted(p) for p, c in shown)
+        every = round(max(total_words, MIN_DENOMINATOR) / n)
+        pace = f"about one every {every} words" if every > 1 else "nearly every word"
         summary = (
-            f"{n} stock phrase{'s' if n != 1 else ''} ({rate:.1f} per 1,000 words; "
-            f"this flags above {RATE_MEDIUM:.0f}, or any phrase used twice): {listed}{tail}."
+            f"{n} stock phrase{'s' if n != 1 else ''} in {total_words:,} "
+            f"word{'s' if total_words != 1 else ''}, {pace}: {listed}{tail}. "
+            f"This flags more than one every {round(1000 / RATE_MEDIUM)} words, "
+            "or any phrase used twice."
         )
     return SignalResult(
         key=KEY,
@@ -166,3 +209,14 @@ def compute(text: str, total_words: int, extra_phrases: Iterable[str] = ()) -> S
         spans=spans,
         details={"counts": counts},
     )
+
+
+def _quoted(phrase: str) -> str:
+    """Fixed phrases get quotes; pattern-rule labels already carry their own."""
+    return phrase if phrase.startswith('"') else f'"{phrase}"'
+
+
+def _note(phrase: str) -> str:
+    if phrase.startswith('"'):
+        return f"stock construction {phrase}"
+    return f'stock phrase "{phrase}"'

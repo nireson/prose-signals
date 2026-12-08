@@ -40,12 +40,19 @@ def analyze(
     if scorer is not None or use_perplexity:
         results.append(perplexity.compute(sents, scorer or _shared_scorer()))
 
-    return Report(
+    report = Report(
         text=text,
         word_count=total_words,
         sentence_count=len(sents),
         signals=results,
     )
+    if report.too_short:
+        # On a short text, "nothing found" says little. Show it as not measured rather
+        # than a reassuring low; anything that did fire is kept as an early read.
+        for sig in results:
+            if sig.level == "low":
+                sig.measured = False
+    return report
 
 
 def _shared_scorer() -> perplexity.Scorer:

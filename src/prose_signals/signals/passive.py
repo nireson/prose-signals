@@ -80,7 +80,8 @@ def compute(sents: list[Sentence]) -> SignalResult:
         value=density,
         level=level,
         explanation=(
-            f"{len(spans)} of {len(sents)} sentences ({density:.0%}) use the passive voice "
+            f"{len(spans)} of {len(sents)} sentence{'s' if len(sents) != 1 else ''} "
+            f"({density:.0%}) use{'s' if len(sents) == 1 else ''} the passive voice "
             f'("was cut" rather than "cut"). This flags above {DENSITY_MEDIUM:.0%}; '
             "news and feature writing usually stays below that."
         ),
