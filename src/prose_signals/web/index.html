@@ -3,186 +3,423 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>prose-signals</title>
+<title>prose-signals: what AI detectors notice in your draft</title>
 <style>
   :root {
-    --paper: #f7f4ee;
-    --ink: #1d1b18;
-    --muted: #6b655c;
-    --rule: #d9d2c5;
-    --card: #fffdf8;
-    --low: #3f7d4e;
-    --medium: #b7791f;
-    --high: #b23a2e;
-    --burstiness: #cfe0f5;
-    --openers: #e4d6f2;
-    --transitions: #f9d9b3;
-    --passive: #d3ecd5;
-    --perplexity: #f4c9c3;
+    --paper: #f5f3ee;
+    --sheet: #fffefa;
+    --ink: #1f1d1a;
+    --muted: #625c53;
+    --rule: #d8d1c4;
+    --low: #2f6a3d;
+    --medium: #8a5a00;
+    --high: #a8322a;
+    --na: #6f6a62;
+    /* Line colors pass 3:1 on the sheet; tints are for fills behind text. */
+    --burstiness: #2f6db5;   --burstiness-tint: #dce8f7;
+    --openers: #7a4fb0;      --openers-tint: #e2cbf7;
+    --transitions: #b35f00;  --transitions-tint: #fbdcb2;
+    --passive: #2f7d3a;
+    --perplexity: #b23a2e;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--paper); color: var(--ink);
     font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  header { padding: 28px 32px 12px; border-bottom: 3px double var(--rule); }
-  header h1 { margin: 0; font: 700 30px/1.1 Georgia, "Times New Roman", serif; letter-spacing: -0.5px; }
-  header p { margin: 6px 0 0; color: var(--muted); max-width: 70ch; }
-  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 28px; padding: 24px 32px 48px; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-  .toolbar .label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; margin-right: 4px; }
-  button {
-    font: inherit; font-size: 14px; border: 1px solid var(--ink); background: transparent; color: var(--ink);
-    padding: 6px 12px; border-radius: 3px; cursor: pointer;
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid #1d5fbf; outline-offset: 2px; }
+
+  header { padding: 26px 32px 18px; border-bottom: 1px solid var(--rule); }
+  header h1 { margin: 0; font: 700 32px/1.1 Georgia, "Times New Roman", serif; letter-spacing: -0.4px; }
+  header .tagline { margin: 6px 0 0; font: italic 19px/1.4 Georgia, serif; color: var(--ink); }
+  header .sub { margin: 6px 0 0; color: var(--muted); max-width: 72ch; font-size: 15px; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 32px; padding: 22px 32px 40px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 18px 16px 32px; gap: 20px; } header { padding: 20px 16px 14px; } }
+
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .samples .intro { width: 100%; font-size: 14px; color: var(--muted); margin: 0 0 2px; }
+  .sample {
+    font: inherit; text-align: left; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink);
+    padding: 8px 12px; border-radius: 4px; cursor: pointer; flex: 1 1 180px;
   }
-  button.primary { background: var(--ink); color: var(--paper); }
-  button:disabled { opacity: 0.5; cursor: progress; }
-  label.check { font-size: 14px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .sample strong { display: block; font-size: 14px; }
+  .sample span { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+  .sample:hover, .sample[aria-current="true"] { border-color: var(--ink); }
+
   textarea, #annotated {
-    width: 100%; min-height: 420px; padding: 20px 22px; background: var(--card);
-    border: 1px solid var(--rule); border-radius: 3px; color: var(--ink);
-    font: 18px/1.7 Georgia, "Times New Roman", serif;
+    width: 100%; min-height: 420px; padding: 22px 26px; background: var(--sheet);
+    border: 1px solid var(--rule); border-radius: 4px; color: var(--ink);
+    font: 18px/1.75 Georgia, "Times New Roman", serif;
   }
   textarea { resize: vertical; }
   #annotated { white-space: pre-wrap; display: none; }
-  mark { background: var(--c1); border-bottom: 2px solid var(--c2, transparent); border-radius: 2px; padding: 1px 0; color: inherit; }
-  mark.dim { background: transparent; border-bottom-color: transparent; }
-  .summary { font: 600 15px/1.4 Georgia, serif; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
-  .card { background: var(--card); border: 1px solid var(--rule); border-left: 6px solid var(--swatch); border-radius: 3px; padding: 12px 14px; margin-bottom: 12px; cursor: pointer; }
-  .card.active { outline: 2px solid var(--ink); }
-  .card h3 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
-  .card p { margin: 6px 0 0; font-size: 14px; }
+
+  .legend { display: none; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .chip {
+    font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 7px;
+    border: 1px solid var(--rule); background: var(--sheet); color: var(--ink);
+    padding: 4px 10px 4px 8px; border-radius: 999px; cursor: pointer;
+  }
+  .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .chip .lvl { font-weight: 600; }
+  .swatch { width: 22px; height: 12px; border-radius: 2px; flex: none; display: inline-block; }
+  .swatch.fill { border: 1px solid; border-bottom-width: 3px; }
+  .swatch.line { background: transparent; border-bottom: 3px solid; height: 10px; }
+
+  mark { color: inherit; background: transparent; border-radius: 2px; padding: 1px 0; cursor: pointer; }
+  mark.f-burstiness { background: var(--burstiness-tint); }
+  mark.f-openers { background: var(--openers-tint); box-shadow: inset 0 -2px var(--openers); font-weight: 600; }
+  mark.f-transitions { background: var(--transitions-tint); }
+  mark:focus-visible { outline: 2px solid #1d5fbf; }
+  mark.selected { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  button.action {
+    font: inherit; font-size: 15px; border: 1px solid var(--ink); background: transparent; color: var(--ink);
+    padding: 7px 16px; border-radius: 4px; cursor: pointer;
+  }
+  button.action.primary { background: var(--ink); color: var(--paper); }
+  button.action:disabled { opacity: 0.5; cursor: progress; }
+  label.check { font-size: 14px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+  label.check.off { opacity: 0.7; }
+  .count { font-size: 13px; color: var(--muted); margin-left: auto; }
+  .error { color: var(--high); font-size: 15px; margin-top: 10px; }
+
+  aside { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; }
+  @media (max-width: 860px) { aside { position: static; max-height: none; overflow: visible; } }
+
+  .headline { margin: 0 0 4px; font: 700 20px/1.3 Georgia, serif; }
+  .meta { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .caveat { margin: 0 0 14px; font-size: 14px; padding: 8px 12px; border-left: 3px solid var(--rule); color: var(--muted); }
+  .notice { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--rule); background: var(--sheet); border-radius: 4px; font-size: 14px; }
+
+  #selected { display: none; margin: 0 0 14px; padding: 12px 14px; background: var(--ink); color: var(--paper); border-radius: 4px; font-size: 14px; }
+  #selected h4 { margin: 0 0 6px; font: 600 14px/1.3 system-ui, sans-serif; display: flex; justify-content: space-between; gap: 8px; }
+  #selected ul { margin: 0; padding-left: 18px; }
+  #selected li + li { margin-top: 6px; }
+  #selected button { font: inherit; font-size: 13px; background: transparent; color: var(--paper); border: 0; cursor: pointer; text-decoration: underline; padding: 0; }
+  @media (max-width: 860px) {
+    #selected { position: fixed; left: 8px; right: 8px; bottom: 8px; margin: 0; z-index: 5; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
+  }
+
+  .card { background: var(--sheet); border: 1px solid var(--rule); border-left: 5px solid var(--swatch); border-radius: 4px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; }
+  .card[aria-pressed="true"] { border-color: var(--ink); border-left-color: var(--swatch); box-shadow: inset 0 0 0 1px var(--ink); }
+  .card h3 { margin: 0; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
+  .card h3 .name { flex: 1; }
+  .card p { margin: 6px 0 0; font-size: 14.5px; }
   .card .advice { color: var(--muted); }
-  .level { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
-  .level.low { color: var(--low); } .level.medium { color: var(--medium); } .level.high { color: var(--high); }
-  .hint { color: var(--muted); font-size: 14px; }
-  .error { color: var(--high); font-size: 14px; }
-  footer { padding: 0 32px 32px; color: var(--muted); font-size: 13px; }
+  .card .advice b { color: var(--ink); font-weight: 600; }
+  .card .foot { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .badge { font-size: 12.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1.5px solid currentColor; }
+  .badge.low { color: var(--low); } .badge.medium { color: var(--medium); } .badge.high { color: var(--high); } .badge.na { color: var(--na); font-weight: 600; }
+
+  .guide h2 { font: 700 19px/1.3 Georgia, serif; margin: 0 0 8px; }
+  .guide p { font-size: 14.5px; margin: 0 0 10px; color: var(--muted); }
+  .guide dl { margin: 0; }
+  .guide dt { font-weight: 600; font-size: 14.5px; display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .guide dd { margin: 2px 0 0 30px; font-size: 14px; color: var(--muted); }
+
+  footer { padding: 18px 32px 32px; color: var(--muted); font-size: 13.5px; border-top: 1px solid var(--rule); }
+  footer p { margin: 0 0 4px; }
+  @media (max-width: 860px) { footer { padding: 16px 16px 90px; } }
+  @media (prefers-reduced-motion: no-preference) { mark, .card, .chip { transition: background-color .12s, box-shadow .12s; } }
 </style>
 </head>
 <body>
 <header>
   <h1>prose-signals</h1>
-  <p>Paste a draft and see which passages carry the signals AI-text detectors look for. Nothing is rewritten and nothing is stored. You decide what to change.</p>
+  <p class="tagline">What AI-text detectors notice in your draft, shown in place.</p>
+  <p class="sub">Paste a few paragraphs or open a sample. Each pattern is highlighted where it occurs, with a note on why it might get flagged. Nothing is rewritten and nothing is stored.</p>
 </header>
 <main>
-  <section>
-    <div class="toolbar" id="samples"><span class="label">Samples</span></div>
-    <textarea id="input" placeholder="Paste a few paragraphs of your own writing..."></textarea>
+  <section aria-label="Draft">
+    <div class="samples" id="samples"><p class="intro">Open a sample to see how it works:</p></div>
+    <div class="legend" id="legend" role="group" aria-label="Signals: click to show one at a time"></div>
+    <textarea id="input" aria-label="Your draft" placeholder="Paste a few paragraphs of your own writing. Five sentences or more works best."></textarea>
     <div id="annotated" aria-live="polite"></div>
-    <div class="toolbar" style="margin-top:12px">
-      <button class="primary" id="analyze">Analyze</button>
-      <button id="edit" hidden>Edit text</button>
-      <label class="check"><input type="checkbox" id="ppl"> Include GPT-2 perplexity (needs the optional extra)</label>
+    <div class="toolbar">
+      <button class="action primary" id="analyze">Check this draft</button>
+      <button class="action primary" id="edit" hidden>Edit text</button>
+      <label class="check" id="ppl-label"><input type="checkbox" id="ppl"> <span id="ppl-text">Add perplexity (model-based)</span></label>
+      <span class="count" id="count"></span>
     </div>
-    <div class="error" id="error"></div>
+    <div class="error" id="error" role="alert"></div>
   </section>
-  <aside>
-    <div id="results"><p class="hint">Results appear here. Click a signal to show only its highlights.</p></div>
+  <aside aria-label="Results">
+    <div id="selected" aria-live="polite"></div>
+    <div id="results"></div>
   </aside>
 </main>
-<footer>Heuristic signals only. A flag is a reason to reread a passage, not proof of anything.</footer>
+<footer>
+  <p>Heuristic signals only. A flag is a reason to reread a passage, not proof that a machine wrote it.</p>
+  <p>Built by Nelson Ireson. Source and method on <a href="https://github.com/nireson">GitHub</a>.</p>
+</footer>
 <script>
 const $ = (id) => document.getElementById(id);
 const input = $("input"), annotated = $("annotated"), results = $("results");
-let lastReport = null, activeKey = null;
+let lastReport = null, activeKey = null, health = { max_chars: 50000, perplexity_available: false };
 
-const swatch = (key) => `var(--${key}, #ddd)`;
+// Narrow, word-level signals first: where passages overlap, the narrower one sets the fill.
+const SIGNALS = {
+  transitions: { label: "Stock transitions", style: "fill", about: "Stock connectors and inflated words such as “furthermore” and “delve”." },
+  openers:     { label: "Sentence openers",  style: "fill", about: "Sentences that keep starting the same way, or with the same word." },
+  passive:     { label: "Passive voice",     style: "line", about: "Sentences where the action is done to the subject (“was cut”)." },
+  perplexity:  { label: "Perplexity",        style: "line", about: "Sentences a language model finds very easy to predict." },
+  burstiness:  { label: "Sentence rhythm",   style: "fill", about: "Stretches where every sentence is about the same length." },
+};
+const ORDER = Object.keys(SIGNALS);
+const FILLS = ORDER.filter((k) => SIGNALS[k].style === "fill");
+const LINES = ORDER.filter((k) => SIGNALS[k].style === "line");
+
+function swatchEl(key) {
+  const s = document.createElement("span");
+  s.className = `swatch ${SIGNALS[key]?.style || "fill"}`;
+  s.setAttribute("aria-hidden", "true");
+  if (SIGNALS[key]?.style === "line") s.style.borderColor = `var(--${key})`;
+  else { s.style.background = `var(--${key}-tint)`; s.style.borderColor = `var(--${key})`; }
+  return s;
+}
+
+function levelOf(sig) { return sig.measured === false ? "na" : sig.level; }
+function levelText(sig) { return sig.measured === false ? "not enough text" : sig.level; }
+
+function renderGuide() {
+  const wrap = document.createElement("div");
+  wrap.className = "guide";
+  wrap.innerHTML = `<h2>What this checks</h2>
+    <p>AI-text detectors look for patterns that are common in machine-written prose. Human writing has them too. This page shows where they are so you can decide whether to change anything.</p>`;
+  const dl = document.createElement("dl");
+  for (const key of ["burstiness", "openers", "transitions", "passive"]) {
+    const dt = document.createElement("dt"); dt.append(swatchEl(key), SIGNALS[key].label);
+    const dd = document.createElement("dd"); dd.textContent = SIGNALS[key].about;
+    dl.append(dt, dd);
+  }
+  wrap.appendChild(dl);
+  results.replaceChildren(wrap);
+}
+
+async function loadHealth() {
+  try {
+    health = await (await fetch("/api/health")).json();
+  } catch (e) { /* keep defaults */ }
+  const box = $("ppl");
+  if (!health.perplexity_available) {
+    box.disabled = true;
+    $("ppl-label").classList.add("off");
+    $("ppl-text").textContent = "Perplexity (not installed on this server)";
+    $("ppl-label").title = "The optional model-based signal is not installed here. See the README to turn it on.";
+  }
+}
 
 async function loadSamples() {
   try {
-    const res = await fetch("/api/samples");
-    const samples = await res.json();
+    const samples = await (await fetch("/api/samples")).json();
     for (const s of samples) {
       const b = document.createElement("button");
-      b.textContent = s.name;
-      b.title = s.description;
-      b.onclick = () => { showEditor(); input.value = s.text; run(); };
+      b.className = "sample"; b.dataset.name = s.name;
+      const t = document.createElement("strong"); t.textContent = s.title || s.name;
+      const d = document.createElement("span"); d.textContent = s.description;
+      b.append(t, d);
+      b.onclick = () => {
+        document.querySelectorAll(".sample").forEach((x) => x.removeAttribute("aria-current"));
+        b.setAttribute("aria-current", "true");
+        input.value = s.text; run();
+      };
       $("samples").appendChild(b);
     }
+    const want = new URLSearchParams(location.search).get("sample");
+    const btn = want && document.querySelector(`.sample[data-name="${CSS.escape(want)}"]`);
+    if (btn) btn.click();
   } catch (e) { /* samples are optional */ }
 }
 
 function showEditor() {
-  input.style.display = "block"; annotated.style.display = "none"; $("edit").hidden = true;
+  input.style.display = "block"; annotated.style.display = "none"; $("legend").style.display = "none";
+  $("edit").hidden = true; $("analyze").hidden = false; $("selected").style.display = "none";
+  updateCount(); input.focus();
+}
+
+function updateCount() {
+  const n = input.value.length;
+  $("count").textContent = n ? `${n.toLocaleString()} / ${health.max_chars.toLocaleString()} characters` : "";
 }
 
 async function run() {
   const text = input.value;
-  if (!text.trim()) { $("error").textContent = "Paste some text first."; return; }
-  $("error").textContent = ""; $("analyze").disabled = true;
+  $("error").textContent = "";
+  if (!text.trim()) { $("error").textContent = "Paste some text first, or open a sample."; return; }
+  if (text.length > health.max_chars) {
+    $("error").textContent = `This demo takes up to ${health.max_chars.toLocaleString()} characters (about ${Math.round(health.max_chars / 6).toLocaleString()} words). This text has ${text.length.toLocaleString()}. Try a shorter excerpt.`;
+    return;
+  }
+  lastReport = null; activeKey = null;
+  results.innerHTML = `<p class="meta">Checking…</p>`;
+  $("selected").style.display = "none";
+  $("analyze").disabled = true;
   try {
     const res = await fetch("/api/analyze", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, perplexity: $("ppl").checked }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed.");
-    lastReport = data; activeKey = null;
-    renderText(); renderCards();
-    input.style.display = "none"; annotated.style.display = "block"; $("edit").hidden = false;
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* non-JSON error */ }
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `The server returned an error (${res.status}). Try again.`);
+    lastReport = data;
+    renderAll();
+    input.style.display = "none"; annotated.style.display = "block"; $("legend").style.display = "flex";
+    $("edit").hidden = false; $("analyze").hidden = true; $("count").textContent = "";
   } catch (e) {
-    $("error").textContent = e.message;
+    $("error").textContent = e.message === "Failed to fetch" ? "Could not reach the server. Is prose-signals serve still running?" : e.message;
+    renderGuide();
   } finally {
     $("analyze").disabled = false;
   }
 }
 
+function renderAll() { renderText(); renderLegend(); renderCards(); }
+
+function setActive(key) {
+  activeKey = activeKey === key ? null : key;
+  $("selected").style.display = "none";
+  renderAll();
+}
+
 function notesFor(seg) {
-  const notes = [];
+  const out = [];
   for (const sig of lastReport.signals) {
     if (!seg.signals.includes(sig.key)) continue;
-    for (const sp of sig.spans) {
-      if (sp.start <= seg.start && seg.end <= sp.end) { notes.push(`${sig.label}: ${sp.note}`); break; }
-    }
+    if (activeKey && sig.key !== activeKey) continue;
+    const sp = sig.spans.find((sp) => sp.start <= seg.start && seg.end <= sp.end);
+    if (sp) out.push({ sig, note: sp.note });
   }
-  return notes.join("\n");
+  return out;
 }
 
 function renderText() {
   annotated.replaceChildren();
-  for (const seg of lastReport.segments) {
+  lastReport.segments.forEach((seg, i) => {
     const keys = activeKey ? seg.signals.filter((k) => k === activeKey) : seg.signals;
-    if (!keys.length) { annotated.appendChild(document.createTextNode(seg.text)); continue; }
+    if (!keys.length) { annotated.appendChild(document.createTextNode(seg.text)); return; }
     const m = document.createElement("mark");
     m.textContent = seg.text;
-    m.style.setProperty("--c1", swatch(keys[0]));
-    if (keys[1]) m.style.setProperty("--c2", `color-mix(in srgb, ${swatch(keys[1])} 100%, #000 25%)`);
-    m.title = notesFor(seg);
+    m.tabIndex = 0;
+    const fill = FILLS.find((k) => keys.includes(k));
+    if (fill) m.classList.add(`f-${fill}`);
+    const lines = LINES.filter((k) => keys.includes(k));
+    const shadows = lines.map((k, j) => `inset 0 -${3 * (j + 1)}px var(--${k})`);
+    if (fill === "openers") shadows.push("inset 0 -2px var(--openers)");
+    if (shadows.length) m.style.boxShadow = shadows.join(", ");
+    const notes = notesFor(seg);
+    m.setAttribute("aria-label", `${seg.text.trim().slice(0, 60)}. Flagged: ${notes.map((n) => n.sig.label).join(", ")}`);
+    m.onclick = () => select(m, seg);
+    m.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(m, seg); } };
     annotated.appendChild(m);
+  });
+}
+
+function select(markEl, seg) {
+  annotated.querySelectorAll("mark.selected").forEach((x) => x.classList.remove("selected"));
+  markEl.classList.add("selected");
+  const box = $("selected");
+  box.replaceChildren();
+  const h = document.createElement("h4");
+  const t = document.createElement("span"); t.textContent = "Why this passage is highlighted";
+  const close = document.createElement("button"); close.textContent = "Close";
+  close.onclick = () => { box.style.display = "none"; markEl.classList.remove("selected"); markEl.focus(); };
+  h.append(t, close);
+  const ul = document.createElement("ul");
+  for (const { sig, note } of notesFor(seg)) {
+    const li = document.createElement("li");
+    const b = document.createElement("strong"); b.textContent = `${sig.label}: `;
+    li.append(b, note);
+    ul.appendChild(li);
+  }
+  box.append(h, ul);
+  box.style.display = "block";
+}
+
+function renderLegend() {
+  const legend = $("legend");
+  legend.replaceChildren();
+  for (const sig of lastReport.signals) {
+    const c = document.createElement("button");
+    c.className = "chip";
+    c.setAttribute("aria-pressed", String(activeKey === sig.key));
+    c.title = activeKey === sig.key ? "Show all signals again" : `Show only ${sig.label.toLowerCase()}`;
+    const name = document.createElement("span"); name.textContent = SIGNALS[sig.key]?.label || sig.label;
+    const lvl = document.createElement("span"); lvl.className = `lvl badge ${levelOf(sig)}`; lvl.style.border = "0"; lvl.style.padding = "0";
+    lvl.textContent = levelOf(sig) === "na" ? "n/a" : sig.level;
+    c.append(swatchEl(sig.key), name, lvl);
+    c.onclick = () => setActive(sig.key);
+    legend.appendChild(c);
   }
 }
 
 function renderCards() {
   const r = lastReport;
   results.replaceChildren();
-  const p = document.createElement("p");
-  p.className = "summary";
-  p.textContent = `${r.word_count} words, ${r.sentence_count} sentences. ${r.elevated_count} of ${r.signals.length} signals elevated.`;
-  results.appendChild(p);
+  const head = document.createElement("p");
+  head.className = "headline";
+  const measured = r.signals.filter((s) => s.measured !== false);
+  if (r.too_short) head.textContent = "Too short to judge";
+  else if (!r.elevated_count) head.textContent = "No signal stands out";
+  else head.textContent = `${r.elevated_count} of ${measured.length} signals stand out`;
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  meta.textContent = `${r.word_count.toLocaleString()} words, ${r.sentence_count} sentences. Click a signal or a chip above the text to show it alone; click a highlight to see why it was flagged.`;
+  results.append(head, meta);
+  if (r.too_short) {
+    const n = document.createElement("p"); n.className = "notice";
+    n.textContent = "Most signals need at least 5 sentences and about 80 words before the numbers mean anything. Paste a longer passage for a fair read.";
+    results.appendChild(n);
+  } else {
+    const cav = document.createElement("p"); cav.className = "caveat";
+    cav.textContent = "A flag is a reason to reread, not proof. Careful human writing trips these signals too.";
+    results.appendChild(cav);
+  }
   for (const sig of r.signals) {
     const card = document.createElement("div");
-    card.className = "card" + (activeKey === sig.key ? " active" : "");
-    card.style.setProperty("--swatch", swatch(sig.key));
+    card.className = "card";
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    card.setAttribute("aria-pressed", String(activeKey === sig.key));
+    card.style.setProperty("--swatch", `var(--${sig.key}, #999)`);
     const h = document.createElement("h3");
-    const name = document.createElement("span"); name.textContent = sig.label;
-    const lvl = document.createElement("span"); lvl.className = `level ${sig.level}`; lvl.textContent = sig.level;
-    h.append(name, lvl);
+    const name = document.createElement("span"); name.className = "name"; name.textContent = sig.label;
+    const lvl = document.createElement("span"); lvl.className = `badge ${levelOf(sig)}`; lvl.textContent = levelText(sig);
+    h.append(swatchEl(sig.key), name, lvl);
     const ex = document.createElement("p"); ex.textContent = sig.explanation;
     card.append(h, ex);
     if (sig.level !== "low" && sig.advice) {
-      const adv = document.createElement("p"); adv.className = "advice"; adv.textContent = sig.advice;
+      const adv = document.createElement("p"); adv.className = "advice";
+      const b = document.createElement("b"); b.textContent = "Try: ";
+      adv.append(b, sig.advice);
       card.appendChild(adv);
     }
-    card.onclick = () => { activeKey = activeKey === sig.key ? null : sig.key; renderText(); renderCards(); };
+    if (sig.spans.length) {
+      const foot = document.createElement("p"); foot.className = "foot";
+      const n = sig.spans.length;
+      foot.textContent = activeKey === sig.key
+        ? "Showing only this signal. Click again to show all."
+        : `${n} highlighted passage${n === 1 ? "" : "s"}. Click to show only these.`;
+      card.appendChild(foot);
+    }
+    card.onclick = () => setActive(sig.key);
+    card.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActive(sig.key); } };
     results.appendChild(card);
   }
 }
 
 $("analyze").onclick = run;
 $("edit").onclick = showEditor;
-loadSamples();
+input.addEventListener("input", updateCount);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("selected").style.display === "block") $("selected").style.display = "none";
+});
+renderGuide();
+loadHealth().then(loadSamples);
 </script>
 </body>
 </html>
