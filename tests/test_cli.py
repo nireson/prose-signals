@@ -100,3 +100,47 @@ def test_span_lines_fit_the_width(capsys: pytest.CaptureFixture[str], monkeypatc
     assert main(["check", "--sample", "stock-explainer", "--no-color"]) == 0
     for line in capsys.readouterr().out.splitlines():
         assert len(line) <= 80, line
+
+
+def test_color_highlight_wraps_to_width() -> None:
+    import io
+    import re
+
+    from prose_signals import analyze
+    from prose_signals.cli import render_report
+    from prose_signals.samples import load_sample
+
+    buf = io.StringIO()
+    render_report(
+        analyze(load_sample("stock-explainer")), color=True, highlight=True, out=buf, width=72
+    )
+    plain = re.sub(r"\033\[[0-9;]*m", "", buf.getvalue())
+    assert max(len(line) for line in plain.splitlines()) <= 72
+    # Every styled run is closed on its own line, so a wrap never leaks color.
+    for line in buf.getvalue().splitlines():
+        assert line.count("\033[0m") == len(re.findall(r"\033\[[0-9;]*[1-9][0-9;]*m", line))
+
+
+def test_short_text_fired_signal_is_an_early_read(tmp_path, capsys) -> None:
+    f = tmp_path / "short.txt"
+    f.write_text("Short text. It was done.")
+    assert main(["check", str(f), "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert "[EARLY ] Passive voice" in out
+    assert "HIGH" not in out
+    assert "It was done." in out and "It was done...." not in out  # no ellipsis when nothing is cut
+
+
+def test_plain_tags_sit_tight_against_the_words() -> None:
+    from prose_signals import analyze
+    from prose_signals.cli import highlight_text
+    from prose_signals.samples import load_sample
+
+    tagged = highlight_text(analyze(load_sample("stock-explainer")), color=False)
+    assert " >>{" not in tagged and "<< " not in tagged
+
+
+def test_help_has_examples(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "examples:" in capsys.readouterr().out

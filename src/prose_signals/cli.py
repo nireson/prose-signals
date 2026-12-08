@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -26,15 +27,15 @@ from .samples import list_samples, load_sample
 from .signals.perplexity import PerplexityUnavailableError
 from .signals.transitions import load_phrase_file
 
-_LEVEL_STYLE = {"low": "32", "medium": "33", "high": "31", "n/a": "2"}
+_LEVEL_STYLE = {"low": "32", "medium": "33", "high": "31", "n/a": "2", "early": "2;33"}
 # One style per signal, matching the web page's palette as closely as ANSI allows.
 # Narrow signals come first so they win where passages overlap.
 _SIGNAL_STYLE = {
     "transitions": "1;38;5;166",  # bold orange
     "openers": "1;38;5;97",  # bold purple
-    "passive": "4;38;5;28",  # underlined green
+    "passive": "4;38;5;71",  # underlined green
     "perplexity": "4;38;5;124",  # underlined red
-    "burstiness": "38;5;25",  # blue
+    "burstiness": "38;5;33",  # blue, light enough for dark terminals
 }
 _SIGNAL_TAG = {
     "transitions": "T",
@@ -75,8 +76,8 @@ def render_report(
         w(
             _wrap(
                 f"Too short for a fair read: most signals need at least {MIN_SENTENCES} "
-                f"sentences and {MIN_WORDS} words. Anything flagged below is an early read, "
-                "and N/A means nothing showed up yet.",
+                f"sentences and {MIN_WORDS} words. EARLY marks something that showed up "
+                "but can't be weighed yet, and N/A means nothing showed up.",
                 width,
                 indent="",
             )
@@ -87,6 +88,8 @@ def render_report(
 
     for sig in report.signals:
         level = sig.level if sig.measured else "n/a"
+        if report.too_short and sig.measured:
+            level = "early"  # fired, but on too little text to call it medium or high
         tag = _style(f"[{level.upper():^6}]", _LEVEL_STYLE[level], color)
         w(f"{tag} {sig.label}\n")
         w(_wrap(sig.explanation, width))
@@ -94,8 +97,8 @@ def render_report(
             w(_wrap(sig.advice, width, first=INDENT + "Try: ", indent=INDENT + "     "))
         for sp in sig.spans[:8]:
             prefix = f"{INDENT}  - {sp.note}: "
-            if width - len(prefix) < 30:  # long note: excerpt on its own line
-                w(prefix.rstrip() + "\n")
+            if width - len(prefix) < 30:  # long note: wrap it, excerpt on its own line
+                w(_wrap(f"{sp.note}:", width, first=INDENT + "  - ", indent=INDENT + "    "))
                 prefix = INDENT + "    "
             w(prefix + _excerpt(report.text, sp.start, sp.end, width - len(prefix)) + "\n")
         if len(sig.spans) > 8:
@@ -106,7 +109,9 @@ def render_report(
         present = [s for s in report.signals if s.spans]
         if color:
             legend = "  ".join(_style(s.label, _SIGNAL_STYLE[s.key], True) for s in present)
-            w(f"Highlighted text. Key: {legend}\n\n")
+            visible = len("Highlighted text. Key: ") + len("  ".join(s.label for s in present))
+            sep = " " if visible <= width else "\n  "
+            w(f"Highlighted text. Key:{sep}{legend}\n\n")
         else:
             legend = ", ".join(f"{_SIGNAL_TAG[s.key]} = {s.label}" for s in present)
             w(
@@ -118,11 +123,45 @@ def render_report(
                 )
                 + "\n"
             )
-        w(highlight_text(report, color=color))
+        w(highlight_text(report, color=color, width=width))
         w("\n")
 
 
-def highlight_text(report: Report, *, color: bool) -> str:
+def _line_breaks(text: str, width: int) -> str:
+    """Replace spaces with newlines so no line exceeds ``width`` visible characters.
+
+    The result has the same length as ``text``, so span offsets still apply and
+    color codes can be added afterwards without upsetting the wrapping.
+    """
+    chars = list(text)
+    line_start = 0
+    last_space = -1
+    for i, ch in enumerate(text):
+        if ch == "\n":
+            line_start, last_space = i + 1, -1
+            continue
+        if ch == " ":
+            last_space = i
+        if i - line_start >= width and last_space > line_start:
+            chars[last_space] = "\n"
+            line_start, last_space = last_space + 1, -1
+    return "".join(chars)
+
+
+def _wrap_tagged(text: str, width: int) -> str:
+    """Wrap plain tagged text line by line, keeping blank lines between paragraphs."""
+    # Keep a marked phrase on one line: "[[In conclusion]]" should not split.
+    glued = re.sub(r"\[\[[^\]]*\]\]", lambda m: m.group().replace(" ", "\0"), text)
+    wrapped = "\n".join(
+        textwrap.fill(line, width=width, break_long_words=False, break_on_hyphens=False)
+        if line.strip()
+        else line
+        for line in glued.split("\n")
+    )
+    return wrapped.replace("\0", " ")
+
+
+def highlight_text(report: Report, *, color: bool, width: int | None = None) -> str:
     """Return the text with flagged passages styled per signal (color) or tagged (plain).
 
     In color, each passage takes the style of its narrowest signal (a stock phrase
@@ -132,13 +171,21 @@ def highlight_text(report: Report, *, color: bool) -> str:
     """
     order = list(_SIGNAL_STYLE)
     if color:
+        text = _line_breaks(report.text, width) if width else report.text
         parts = []
         for seg in report.segments():
+            piece = text[seg.start : seg.end]
             if not seg.signals:
-                parts.append(seg.text)
+                parts.append(piece)
                 continue
             key = min(seg.signals, key=lambda k: order.index(k) if k in order else 99)
-            parts.append(_style(seg.text, _SIGNAL_STYLE.get(key, "4"), True))
+            # Style each line on its own so a wrapped line never starts mid-escape.
+            parts.append(
+                "\n".join(
+                    _style(line, _SIGNAL_STYLE.get(key, "4"), True) if line else line
+                    for line in piece.split("\n")
+                )
+            )
         return "".join(parts)
 
     def tags(keys: tuple[str, ...]) -> str:
@@ -176,7 +223,11 @@ def highlight_text(report: Report, *, color: bool) -> str:
     close_narrow()
     if wide_cur:
         out.append(">>" + tags(wide_cur))
-    return "".join(out)
+    tagged = "".join(out)
+    # Keep the marks tight against the words: "risk.>>{R} " rather than "risk. >>{R}".
+    tagged = re.sub(r"(\s+)(>>\{[A-Z]+\})", r"\2\1", tagged)
+    tagged = re.sub(r"(<<)(\s+)", r"\2\1", tagged)
+    return _wrap_tagged(tagged, width) if width else tagged
 
 
 def _plural(n: int, noun: str) -> str:
@@ -184,11 +235,16 @@ def _plural(n: int, noun: str) -> str:
 
 
 def _excerpt(text: str, start: int, end: int, room: int) -> str:
-    """A one-line excerpt of a span that fits in ``room`` characters."""
+    """A one-line excerpt of a span that fits in ``room`` characters.
+
+    A word or short phrase is shown with the rest of its line for context. An
+    ellipsis is added only when something was actually cut.
+    """
     room = max(room, 20)
+    if end - start < 25:
+        line_end = text.find("\n", start)
+        end = len(text) if line_end == -1 else max(line_end, end)
     excerpt = " ".join(text[start:end].split())
-    if len(excerpt) < 25:  # a word or phrase: show it in context
-        excerpt = " ".join(text[start : start + room + 10].split()) + "..."
     if len(excerpt) > room:
         excerpt = excerpt[: room - 3].rstrip() + "..."
     return excerpt
@@ -198,6 +254,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="prose-signals",
         description="Measure the signals AI-text detectors use and show which passages trip them.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  prose-signals check draft.txt --highlight     report plus the marked-up text\n"
+            "  prose-signals check --sample stock-explainer  try a bundled sample\n"
+            "  pbpaste | prose-signals check -               read from standard input\n"
+            "  prose-signals check draft.txt --phrases house-list.txt --json\n"
+            "  prose-signals serve                           web page on http://127.0.0.1:8000"
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
