@@ -4,7 +4,7 @@
 
 **prose-signals measures the stylistic signals AI-text detectors look for in a draft and highlights the passages that trip them, without rewriting a word.**
 
-![The web demo with the formulaic-explainer sample loaded: stock phrases tinted orange, flat-rhythm stretches tinted blue, repeated "The" openers in purple, passive sentences underlined in green, and a card for each signal on the right](docs/demo.gif)
+![The web demo with the formulaic-explainer sample loaded: stock phrases tinted orange, flat-rhythm stretches tinted blue, repeated "The" openers in purple, passive sentences underlined in green, and a card for each signal on the right. Clicking a highlight opens a note on why it was flagged; the human field notes sample at the end trips nothing](docs/demo.gif)
 
 ## Why I built this
 
@@ -30,6 +30,7 @@ uv run prose-signals samples
 uv run prose-signals check --sample stock-explainer --highlight
 uv run prose-signals check my-draft.txt --json
 uv run prose-signals check my-draft.txt --phrases house-list.txt   # add your own phrases
+# --no-color (or NO_COLOR=1) marks phrases as [[ ]] and longer passages as << >>
 
 # Tests + lint
 uv run pytest
@@ -96,7 +97,7 @@ flowchart LR
     A[Draft text] --> B[Sentence splitter<br/>keeps char offsets]
     B --> C1[Rhythm<br/>length variation]
     B --> C2[Openers<br/>pattern share + repeats]
-    A --> C3[Stock transitions<br/>phrase list]
+    A --> C3[Stock phrases<br/>phrase list + pattern rules]
     B --> C4[Passive voice<br/>be + participle]
     B -.optional.-> C5[Perplexity<br/>GPT-2 per sentence]
     C1 & C2 & C3 & C4 & C5 --> D[Report<br/>level, explanation, spans]
@@ -104,13 +105,13 @@ flowchart LR
     E --> F[CLI / API / web page]
 ```
 
-Each signal returns a level (low / medium / high), a plain-language explanation, a short piece of revision advice, and the exact character spans that triggered it. When a text is too short for a signal to mean anything, the signal is marked as not measured and the page says "not enough text" instead of showing a reassuring "low."
+Each signal returns a level (low / medium / high), a plain-language explanation, a short piece of revision advice, and the exact character spans that triggered it. Below 5 sentences or 80 words the whole report is marked too short: anything that did fire is kept as an early read, and every signal that found nothing says "not enough text" instead of showing a reassuring "low."
 
 | Signal | What it measures | Fires when |
 |---|---|---|
-| **Sentence rhythm** | Coefficient of variation of sentence word counts; also scans 5-sentence windows | The whole text is metronomic (CV under 0.40), or 5 sentences in a row sit within 20% of the same length |
+| **Sentence rhythm** | Coefficient of variation of sentence word counts (the "variation score"); also scans 5-sentence windows | The variation score is under 0.40, or two or more stretches of 5 sentences each sit within 20% of the same length. A single flat stretch in otherwise varied prose is highlighted but doesn't raise the level. When the score alone sets the level, the longest run of mid-length sentences is highlighted so there's something to look at |
 | **Sentence openers** | Share of sentences in each opening bucket (subject-first, prepositional, connector, adverb, participle, conjunction, fronted phrase such as "Inside," or "Now"); runs of the same first word | In texts of 10+ sentences, one bucket dominates (subject-first needs over 80% and on its own never goes above medium, because it is the English default); or 3+ sentences in a row start with the same word. Only the opening words are highlighted |
-| **Stock transitions** | Whole-phrase matches against a short, editable list ("furthermore", "it's important to note", "delve", "paving the way") plus any phrases you add | More than 3 per 1,000 words, or any phrase used twice |
+| **Stock phrases** | Whole-phrase matches against a short, editable list ("furthermore", "it's important to note", "delve", "paving the way"), straight or curly apostrophes alike, plus four pattern rules for constructions ("not just X, but Y", "simple yet profound", a closing ", proving that...", "reminds us that") and any phrases you add | More than one every 333 words (3 per 1,000), or any phrase used twice |
 | **Passive voice** | Regex for a "to be" form followed by a past participle, with a stoplist for false friends like "often" and "open" and for state-of-being words like "tired", "closed" and "excited" | More than 18% of sentences |
 | **Perplexity** (optional) | GPT-2 (or server-scored) perplexity of each sentence of 6+ words | More than 30% of sentences fall below 25 |
 
@@ -126,25 +127,33 @@ The three bundled samples show the range. All three were written for this repo.
 
 That last row is the point: human writing can carry these signals too, and the writer gets to decide whether that's a problem.
 
-## What it catches on model output
+## What it catches on model output, and on human text
 
-The bundled samples were written by hand, so they only show the tool behaves as designed. To see what it does with real model output, `scripts/local_model_check.py` asks a local model (through Ollama) for short news and feature drafts on made-up topics, runs every signal over each one, and tallies the results. It doesn't save the drafts unless you ask it to.
+The bundled samples were written by hand, so they only show the tool behaves as designed. To see what it does with real model output, `scripts/local_model_check.py` asks a local model (through Ollama) for short news and feature drafts on made-up topics, runs every signal over each one, and tallies the results. With `--human-dir` it runs the same signals over a folder of human-written text so the two can be compared. It doesn't save anything unless you ask it to.
 
-One run in December 2026, with `qwen3.5:9b`, 8 drafts of 330 to 375 words each:
+One run in December 2026: 8 drafts from `qwen3.5:9b` (321 to 394 words each) against 10 human-written Wikipedia article extracts of about 360 to 480 words on matching subjects (journalism, newspapers, bakeries, bridges, floods, public libraries, rail, minor-league baseball, robotics competitions, water purification). The Wikipedia text was fetched through the public MediaWiki API for this comparison only and isn't in the repo.
 
-| Signal | Elevated (medium or high) |
-|---|---|
-| Sentence rhythm | 7 of 8 |
-| Passive voice | 3 of 8 |
-| Sentence openers | 2 of 8 |
-| Stock transitions | 1 of 8 |
+| Signal | Model drafts elevated | Human texts elevated |
+|---|---|---|
+| Sentence rhythm | 8 of 8 | 4 of 10 |
+| Sentence openers | 0 of 8 | 5 of 10 |
+| Stock phrases | 4 of 8 | 1 of 10 |
+| Passive voice | 3 of 8 | 9 of 10 |
+| Median variation score (rhythm) | 0.31 | 0.45 |
 
-What I take from that: flat rhythm is the most reliable of these signals on this model's output, which matches what editors notice by ear. The stock-phrase list is the weakest. It found only 9 phrases across all eight drafts ("in an era of", "furthermore", "paramount", "a testament to" and a few others) and missed plenty of model-typical phrasing, such as "represents a fundamental shift". One draft out of eight tripped nothing at all. That's the honest picture: these signals point at passages worth rereading. They aren't a reliable way to tell who wrote something, and the field-notes and agency-memo samples show human writing landing on both sides.
+What I take from that:
 
-Reproduce it (numbers will vary between runs and models):
+- **Rhythm separates the two groups best.** Every model draft scored under 0.40, and the medians are well apart. It still fired on 4 of the 10 human texts, so a flag here is a reason to read the passage aloud, not a verdict. Under the earlier rule, where one flat 5-sentence stretch was enough to raise the level, rhythm fired on 5 of these 10 human texts. The level now follows the whole-text score, which is what the numbers support.
+- **Passive voice and openers say more about register than authorship.** Encyclopedia prose is passive-heavy and subject-first by convention, so both fired more often on the Wikipedia text than on the model drafts. That's the agency-memo sample's lesson again, on real text.
+- **The stock-phrase list is still the weakest signal.** It caught something in half the drafts, mostly through the "not just X, but Y" rule, and still misses a lot of model phrasing ("represents a fundamental shift", "groundbreaking"). It fired once on the human text, on a "not only... but" sentence and an "additionally".
+- Wikipedia isn't news copy, and 18 texts is a small sample. Treat this as a sanity check that the signals behave the way the docs say, not as an accuracy figure.
+
+Reproduce it (numbers will vary between runs and models; bring your own human text, kept outside the repo):
 
 ```bash
-uv run python scripts/local_model_check.py --model qwen3.5:9b -n 8
+uv run python scripts/local_model_check.py --model qwen3.5:9b -n 8 --save-dir /tmp/drafts --human-dir /path/to/human-txt
+# re-score saved drafts without generating new ones
+uv run python scripts/local_model_check.py --drafts-dir /tmp/drafts --human-dir /path/to/human-txt
 ```
 
 ## Using this in a newsroom or team
@@ -155,6 +164,16 @@ The engine is small on purpose, so it's easy to bend to a particular desk:
 - **A pre-submission check.** Run `prose-signals check draft.txt --json` in a script over a folder of drafts, or call `POST /api/analyze` from a CMS plugin, so writers see the flags before an editor runs a detector on their copy.
 - **Thresholds per genre.** Each signal's cut-offs are constants at the top of its module (`signals/burstiness.py`, `signals/passive.py` and so on). A wire desk and a features desk want different numbers, and a fork for either is a few lines.
 - **Your own model for perplexity.** Swap GPT-2 for a model you already run, through `scorer=` or an OpenAI-compatible server.
+
+### For a small business or content team
+
+The same pieces fit a business that publishes AI-assisted blog posts, product pages, newsletters or client emails and wants them to sound like the business rather than a template:
+
+- **A brand-voice list.** The phrase file doubles as a banned-words list: the phrases your brand never uses, the competitor slogans you don't want to echo, the filler your team keeps reaching for.
+- **A check before anything goes out.** `POST /api/analyze` is one HTTP call, so it can sit behind a WordPress pre-publish hook, a Google Docs add-on built with Apps Script, or a Zapier or Make step that checks drafts as they land in a folder.
+- **Cut-offs per content type.** A product page and a founder's letter shouldn't be held to the same rhythm or passive-voice numbers, and each cut-off is a single constant.
+
+If you'd like a version of this adapted to your desk or your business, you can reach me through my [GitHub profile](https://github.com/nireson).
 
 It stays a set of transparent heuristics. Nothing here is trained, so nothing here can be "tuned to beat" a particular detector, and I think that's the right line for a tool writers use on their own work.
 
@@ -185,6 +204,7 @@ tests/               pytest suite (perplexity tested with a fake scorer and a mo
 ## Limitations
 
 - These are heuristics. Every pattern flagged here also appears in good human writing; a flag means "reread this," not "a machine wrote this."
+- The stock-phrase list is short on purpose and misses plenty of model phrasing. The pattern rules catch some constructions, and they fire on human writing too ("not only... but" is ordinary English).
 - The sentence splitter is regex-based. It handles common abbreviations and initials ("J.P. Morgan") but will occasionally split or merge oddly on unusual punctuation.
 - The passive-voice check is a pattern match, not a parse. It misses some passives, and although common state words ("was tired", "is closed") are skipped, other adjectives that look like participles still count.
 - The openers check buckets sentences by their first word, plus whether a comma follows it. A capitalized first word that isn't on one of its short lists counts as subject-first, which is usually right ("Analysts said...") but not always.

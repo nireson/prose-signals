@@ -26,7 +26,7 @@ from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-VIEWPORT = {"width": 1280, "height": 800}
+VIEWPORT = {"width": 1100, "height": 760}
 
 
 def free_port() -> int:
@@ -52,6 +52,7 @@ class Recorder:
 
     def hold(self, frames: int) -> None:
         """Take one screenshot and repeat it ``frames`` times (2 frames = 1 second)."""
+        self.page.evaluate("window.scrollTo(0, 0)")  # keep the header and verdict in frame
         shot = self.folder / f"f{self.n:03d}.png"
         self.page.screenshot(path=str(shot))
         self.n += 1
@@ -81,21 +82,22 @@ def record(base: str, frames: Path) -> None:
         rec.hold(5)
 
         for key in ("burstiness", "transitions", "passive"):
-            page.click(f".card[aria-pressed] >> nth={_card_index(page, key)}")
+            page.click(f'.card[data-key="{key}"]')
             page.wait_for_timeout(200)
             rec.hold(5)
-        page.click(f'.card[aria-pressed] >> nth={_card_index(page, "passive")}')
+        page.click('.card[data-key="passive"]')
 
         page.click('.sample[data-name="agency-memo"]')
         page.wait_for_selector(".card")
         page.wait_for_timeout(300)
         rec.hold(7)
+
+        # End on the human field notes, where nothing fires.
+        page.click('.sample[data-name="field-notes"]')
+        page.wait_for_selector(".card")
+        page.wait_for_timeout(300)
+        rec.hold(7)
         browser.close()
-
-
-def _card_index(page: Page, key: str) -> int:
-    keys = page.evaluate("lastReport.signals.map((s) => s.key)")
-    return keys.index(key)
 
 
 def main() -> int:
@@ -116,10 +118,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             frames = Path(tmp)
             record(base, frames)
-            palette = (
-                "scale=960:-1:flags=lanczos,split[a][b];"
-                "[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none"
-            )
+            palette = "split[a][b];" "[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none"
             subprocess.run(
                 [
                     "ffmpeg", "-y", "-loglevel", "error", "-framerate", "2",

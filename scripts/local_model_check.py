@@ -8,7 +8,14 @@ stock phrases it found. Generated text is kept in memory unless you pass
 
     uv run python scripts/local_model_check.py --model qwen3.5:9b -n 6
 
-Needs a running Ollama server (OLLAMA_HOST, default http://localhost:11434).
+To compare against human writing, pass --human-dir with a folder of .txt files
+(public-domain or licensed text you have the right to use; keep it outside the
+repo). The table then gets a second column, plus the median variation score
+for each group. --drafts-dir re-scores drafts saved by an earlier --save-dir
+run instead of generating new ones.
+
+Needs a running Ollama server (OLLAMA_HOST, default http://localhost:11434)
+unless --drafts-dir is given.
 """
 
 from __future__ import annotations
@@ -16,12 +23,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import statistics
 import sys
 import urllib.request
 from collections import Counter
 from pathlib import Path
 
-from prose_signals import analyze
+from prose_signals import Report, analyze
 
 PROMPTS = [
     "Write a 250-word local news story about a small town council approving a new library "
@@ -58,48 +66,92 @@ def generate(host: str, model: str, prompt: str) -> str:
         return json.load(resp)["message"]["content"].strip()
 
 
+class Tally:
+    """Counts how often each signal is elevated across a group of texts."""
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.elevated: Counter[str] = Counter()
+        self.phrases: Counter[str] = Counter()
+        self.variation: list[float] = []
+        self.labels: dict[str, str] = {}
+
+    def add(self, report: Report) -> str:
+        self.n += 1
+        levels = []
+        for sig in report.signals:
+            self.labels[sig.key] = sig.label
+            if sig.level != "low":
+                self.elevated[sig.key] += 1
+            levels.append(f"{sig.key}={sig.level}")
+            if sig.key == "transitions":
+                self.phrases.update(sig.details["counts"])
+            if sig.key == "burstiness" and sig.measured:
+                self.variation.append(sig.value)
+        return " ".join(levels)
+
+    def median_variation(self) -> str:
+        return f"{statistics.median(self.variation):.2f}" if self.variation else "n/a"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", default="qwen3.5:9b")
     ap.add_argument("-n", type=int, default=6, help=f"Number of drafts (max {len(PROMPTS)}).")
     ap.add_argument("--save-dir", type=Path, help="Optional folder for the generated drafts.")
+    ap.add_argument("--drafts-dir", type=Path, help="Score saved drafts instead of generating.")
+    ap.add_argument("--human-dir", type=Path, help="Folder of human-written .txt files to compare.")
     args = ap.parse_args()
     host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
     if not host.startswith("http"):
         host = "http://" + host
 
-    elevated: Counter[str] = Counter()
-    phrases: Counter[str] = Counter()
-    labels: dict[str, str] = {}
-    n = min(args.n, len(PROMPTS))
-    for i, prompt in enumerate(PROMPTS[:n], 1):
-        try:
-            text = generate(host, args.model, prompt)
-        except OSError as exc:
-            print(f"Could not reach Ollama at {host}: {exc}", file=sys.stderr)
-            return 1
-        if args.save_dir:
-            args.save_dir.mkdir(parents=True, exist_ok=True)
-            (args.save_dir / f"draft-{i}.txt").write_text(text, encoding="utf-8")
-        report = analyze(text)
-        levels = []
-        for sig in report.signals:
-            labels[sig.key] = sig.label
-            if sig.level != "low":
-                elevated[sig.key] += 1
-            levels.append(f"{sig.key}={sig.level}")
-            if sig.key == "transitions":
-                phrases.update(sig.details["counts"])
-        print(f"draft {i}: {report.word_count} words, {' '.join(levels)}", file=sys.stderr)
+    model = Tally()
+    if args.drafts_dir:
+        for path in sorted(args.drafts_dir.glob("*.txt")):
+            levels = model.add(analyze(path.read_text(encoding="utf-8")))
+            print(f"{path.name}: {levels}", file=sys.stderr)
+    else:
+        for i, prompt in enumerate(PROMPTS[: min(args.n, len(PROMPTS))], 1):
+            try:
+                text = generate(host, args.model, prompt)
+            except OSError as exc:
+                print(f"Could not reach Ollama at {host}: {exc}", file=sys.stderr)
+                return 1
+            if args.save_dir:
+                args.save_dir.mkdir(parents=True, exist_ok=True)
+                (args.save_dir / f"draft-{i}.txt").write_text(text, encoding="utf-8")
+            report = analyze(text)
+            print(f"draft {i}: {report.word_count} words, {model.add(report)}", file=sys.stderr)
 
-    print(f"\n{n} drafts from {args.model}\n")
-    print("| Signal | Elevated (medium or high) |")
-    print("|---|---|")
-    for key, label in labels.items():
-        print(f"| {label} | {elevated[key]} of {n} |")
-    if phrases:
-        top = ", ".join(f'"{p}" x{c}' for p, c in phrases.most_common(10))
-        print(f"\nMost common stock phrases: {top}")
+    human = Tally()
+    if args.human_dir:
+        for path in sorted(args.human_dir.glob("*.txt")):
+            levels = human.add(analyze(path.read_text(encoding="utf-8")))
+            print(f"human {path.name}: {levels}", file=sys.stderr)
+
+    source = args.drafts_dir.name if args.drafts_dir else args.model
+    print(f"\n{model.n} drafts from {source}" + (f", {human.n} human texts" if human.n else ""))
+    print()
+    if human.n:
+        print("| Signal | Model drafts elevated | Human texts elevated |")
+        print("|---|---|---|")
+        for key, label in model.labels.items():
+            m, h = model.elevated[key], human.elevated[key]
+            print(f"| {label} | {m} of {model.n} | {h} of {human.n} |")
+        print(
+            f"| Median variation score (rhythm) | {model.median_variation()} | "
+            f"{human.median_variation()} |"
+        )
+    else:
+        print("| Signal | Elevated (medium or high) |")
+        print("|---|---|")
+        for key, label in model.labels.items():
+            print(f"| {label} | {model.elevated[key]} of {model.n} |")
+        print(f"\nMedian variation score (rhythm): {model.median_variation()}")
+    if model.phrases:
+        top = ", ".join(f"{p} x{c}" for p, c in model.phrases.most_common(10))
+        print(f"\nMost common stock phrases in the drafts: {top}")
     return 0
 
 
