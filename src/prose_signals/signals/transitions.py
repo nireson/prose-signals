@@ -95,6 +95,10 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "serves as a reminder",
         "in an era of",
         "beacon of",
+        "a unique opportunity",
+        "pays dividends",
+        "pay dividends",
+        "tirelessly",
     ),
     # Ordinary descriptive words that chat models overuse in scene-setting. A travel
     # writer uses them literally, so on their own they never raise the level; they
@@ -129,8 +133,10 @@ PATTERN_RULES: tuple[tuple[str, str], ...] = (
         r"essential|enduring|transformative)\b",
     ),
     (
-        'a tacked-on ", ...ing that" clause',
-        r"(?<=, )(?:proving|reminding us|underscoring|highlighting|signaling|demonstrating) that\b",
+        'a tacked-on ", ...ing" clause',
+        r"(?<=, )(?:(?:proving|reminding us|underscoring|highlighting|signaling|demonstrating|"
+        r"ensuring) that|ensuring (?:you|your|every|everyone|our)|making it (?:easier|"
+        r"harder|possible|simple|essential|a\b))\b",
     ),
     ('a "reminds us that" line', r"\breminds? us(?: all)? that\b"),
 )

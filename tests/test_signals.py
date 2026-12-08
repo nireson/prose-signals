@@ -323,3 +323,22 @@ def test_rhythm_one_flat_stretch_in_varied_text_stays_low() -> None:
     assert r.value >= burstiness.CV_MEDIUM
     assert r.level == "low"
     assert len(r.spans) == 1
+
+
+def test_tacked_on_ensuring_and_new_phrases() -> None:
+    from prose_signals.signals import transitions
+
+    text = (
+        "We fixed the furnace, ensuring that you stay warm. We sealed the vents, making it "
+        "easier to heat. It was a unique opportunity that pays dividends. Staff worked "
+        "tirelessly. The bridge reopened, ensuring traffic could flow."
+    )
+    r = transitions.compute(text, 120)
+    marked = [text[sp.start : sp.end] for sp in r.spans]
+    assert marked == [
+        "ensuring that",
+        "making it easier",
+        "a unique opportunity",
+        "pays dividends",
+        "tirelessly",
+    ]  # ", ensuring traffic" is ordinary news syntax and is left alone

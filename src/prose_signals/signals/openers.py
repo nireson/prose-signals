@@ -114,7 +114,7 @@ class _Opener(NamedTuple):
     category: str
 
 
-_FIRST_WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
+_FIRST_WORD = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
 
 
 def _openers(sents: list[Sentence]) -> list[_Opener]:
@@ -165,8 +165,15 @@ def compute(sents: list[Sentence]) -> SignalResult:
         if dominant and op.category == top_cat:
             spans.append(Span(op.start, op.end, f"opens {top_cat}"))
     for a, b, word in runs:
-        note = f'{b - a + 1} sentences in a row open with "{word}"'
-        spans.extend(Span(ops[k].start, ops[k].end, note) for k in range(a, b + 1))
+        n = b - a + 1
+        spans.extend(
+            Span(
+                ops[k].start,
+                ops[k].end,
+                f'{k - a + 1} of {n} sentences in a row opening with "{word}"',
+            )
+            for k in range(a, b + 1)
+        )
     spans.sort(key=lambda sp: sp.start)
 
     share_level: Level = "low"

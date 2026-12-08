@@ -14,8 +14,19 @@ from typing import NamedTuple
 
 # Candidate boundary: terminal punctuation, optional closing quote/bracket, whitespace.
 _BOUNDARY = re.compile(r"[.!?]+[\"'”’)\]]*(?=\s)")
-_NEXT_START = re.compile(r"\s+([\"'“‘(\[]?[A-Z0-9])")
-_WORD = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*")
+# What may start the next sentence: any capital letter (accented ones included), a
+# digit, a currency sign, Spanish opening marks, or a lowercase brand name with a
+# capital inside it ("iPhone", "eBay"), optionally behind an opening quote or bracket.
+_NEXT_START = re.compile(r"\s+[\"'“‘(\[¿¡]?([^\W_]+|[$£€¥])")
+
+
+def _starts_sentence(token: str) -> bool:
+    """True for "The", "Ángela", "5", "$", "iPhone"; false for "and" or "é"."""
+    first = token[0]
+    return first.isupper() or first.isdigit() or first in "$£€¥" or not token.islower()
+
+
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 
 ABBREVIATIONS = frozenset(
     {
@@ -61,8 +72,8 @@ def _next_is_capitalized_word(text: str, pos: int) -> bool:
     "Analysts at J.P. Morgan were..." keeps going; "...moved to the U.S. The next..."
     is ambiguous, so a capitalized word that is a common sentence opener ends it.
     """
-    m = re.match(r"\s+([A-Z][a-z]+)", text[pos:])
-    if m is None:
+    m = re.match(r"\s+([^\W\d_]+)", text[pos:])
+    if m is None or not m.group(1)[0].isupper():
         return False
     return m.group(1).lower() not in _COMMON_OPENERS
 
@@ -77,6 +88,10 @@ _HEADING_MARK = re.compile(r"#{1,6}\s+")
 _LIST_MARK = re.compile(r"(?:[-*\u2022]|\d{1,3}[.)])\s+")
 _CLOSING = tuple(".!?:;\"'\u201d\u2019)")
 HEADING_MAX_WORDS = 8
+# A line wrapped whole in **bold** or __bold__ is a headline even when it runs longer:
+# "**Oakhaven Approves Funding for Historic 'Sunset Point' Library Branch**".
+BOLD_HEADING_MAX_WORDS = 17  # fewer than this, like HEADING_MAX_WORDS
+_BOLD_LINE = re.compile(r"(\*\*|__)(?!\s)[^\n]+?(?<!\s)\1")
 
 
 def sentences(text: str) -> list[Sentence]:
@@ -125,12 +140,10 @@ def _runs(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
 
 def _looks_like_title(block: str) -> bool:
     """A short line with no closing punctuation, alone in its paragraph: "Access anywhere"."""
-    line = block.strip().strip("*_").strip()
-    return (
-        "\n" not in line
-        and 0 < len(words(line)) < HEADING_MAX_WORDS
-        and not line.endswith(_CLOSING)
-    )
+    raw = block.strip()
+    limit = BOLD_HEADING_MAX_WORDS if _BOLD_LINE.fullmatch(raw) else HEADING_MAX_WORDS
+    line = raw.strip("*_").strip()
+    return "\n" not in line and 0 < len(words(line)) < limit and not line.endswith(_CLOSING)
 
 
 def _split_block(text: str, start: int, end: int, out: list[Sentence], kind: str = "prose") -> None:
@@ -141,7 +154,7 @@ def _split_block(text: str, start: int, end: int, out: list[Sentence], kind: str
         if m.group() == "." and _is_abbreviation(text, start + m.start()):
             continue
         nxt = _NEXT_START.match(text, stop, end)
-        if nxt is None:
+        if nxt is None or not _starts_sentence(nxt.group(1)):
             continue
         _emit(text, cursor, stop, out, kind)
         cursor = stop

@@ -26,6 +26,9 @@ def test_report_serializes() -> None:
         "sentence_count",
         "elevated_count",
         "too_short",
+        "no_sentence_breaks",
+        "short_reason",
+        "prose_sentence_count",
         "signals",
         "segments",
     }
@@ -79,3 +82,38 @@ def test_short_text_keeps_what_did_fire() -> None:
     r = analyze("Furthermore, it works. Moreover, it is cheap.")
     stock = next(s for s in r.signals if s.key == "transitions")
     assert r.too_short and stock.measured and stock.level != "low"
+
+
+def test_text_without_sentence_breaks_says_so() -> None:
+    report = analyze("word " * 300)
+    assert report.too_short and report.no_breaks
+    assert report.short_reason.startswith("Couldn't find sentence breaks")
+    assert "sentence breaks" in report.signals[0].explanation
+    # A genuinely short text keeps the "too short" wording.
+    short = analyze("One line. Two lines.")
+    assert short.too_short and not short.no_breaks
+    assert short.short_reason.startswith("Too short")
+
+
+def test_repeated_accented_opener_is_caught() -> None:
+    text = (
+        "Ángela walked to the market on a cold morning in early spring. Ángela bought bread, "
+        "cheese and a small jar of honey there. Ángela carried everything home in a canvas bag "
+        "her mother made. Then the rain started, heavy and sudden, over the whole valley. "
+        "Ángela did not mind at all. The bread stayed dry under her coat the whole way home, "
+        "which surprised her. Later that evening the neighbors came over to eat with her family. "
+        "Nobody stayed past ten, because everyone had work in the morning."
+    )
+    report = analyze(text)
+    assert report.sentence_count == 8
+    openers = next(s for s in report.signals if s.key == "openers")
+    assert 'start with "Ángela"' in openers.explanation
+    notes = [sp.note for sp in openers.spans]
+    assert notes[:3] == [f'{k} of 3 sentences in a row opening with "Ángela"' for k in (1, 2, 3)]
+
+
+def test_prose_sentence_count_leaves_out_headings_and_items() -> None:
+    text = "## Plan\n\nWe met. We talked.\n\n- First item here.\n- Second item here.\n"
+    d = analyze(text).to_dict()
+    assert d["sentence_count"] == 4
+    assert d["prose_sentence_count"] == 2

@@ -76,3 +76,35 @@ def test_headings_do_not_hide_flat_rhythm() -> None:
     assert with_heads.sentence_count == base.sentence_count
     assert with_heads.signals[0].value == base.signals[0].value < 0.40
     assert with_heads.signals[0].level == base.signals[0].level != "low"
+
+
+def test_accented_words_stay_whole() -> None:
+    assert words("José Núñez said the café in Zürich was naïve.") == [
+        "José", "Núñez", "said", "the", "café", "in", "Zürich", "was", "naïve",
+    ]  # fmt: skip
+
+
+def test_sentences_can_start_with_accents_brands_and_currency() -> None:
+    text = (
+        "Prices rose 5%. iPhone sales fell. $40 was the price. Ángela left. "
+        "¿Qué pasa? Then it ended. It rained and. then it stopped."
+    )
+    got = [s.text for s in sentences(text)]
+    assert got == [
+        "Prices rose 5%.",
+        "iPhone sales fell.",
+        "$40 was the price.",
+        "Ángela left.",
+        "¿Qué pasa?",
+        "Then it ended.",
+        "It rained and. then it stopped.",  # a plain lowercase word doesn't start one
+    ]
+
+
+def test_long_bold_headline_is_a_heading() -> None:
+    text = (
+        "**Oakhaven Approves Funding for Historic 'Sunset Point' Library Branch**\n\n"
+        "The council voted on Tuesday."
+    )
+    kinds = [s.kind for s in sentences(text)]
+    assert kinds == ["heading", "prose"]

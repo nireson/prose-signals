@@ -49,6 +49,7 @@ def analyze(
         word_count=total_words,
         sentence_count=len(sents),
         signals=results,
+        prose_sentence_count=len(running),
     )
     if report.too_short:
         # On a short text, "nothing found" says little. Show it as not measured rather
@@ -57,8 +58,11 @@ def analyze(
             if sig.level == "low":
                 sig.measured = False
                 sig.explanation = (
-                    f"Not enough text to measure this fairly. It needs at least {MIN_SENTENCES} "
-                    f"sentences and {MIN_WORDS} words."
+                    "No sentence breaks found, so this could not be measured. It needs at "
+                    f"least {MIN_SENTENCES} sentences."
+                    if report.no_breaks
+                    else f"Not enough text to measure this fairly. It needs at least "
+                    f"{MIN_SENTENCES} sentences and {MIN_WORDS} words."
                 )
     return report
 
