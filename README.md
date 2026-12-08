@@ -4,10 +4,10 @@
 http://127.0.0.1:8000, click the "stock-explainer" sample, then click each signal
 card on the right to filter highlights. Capture ~15 seconds at 1280x800 with a
 screen recorder (e.g. Kap or LICEcap), keep it under 1 MB, save as docs/demo.gif. -->
-![prose-signals demo: a draft with flagged passages highlighted and signal cards alongside](docs/demo.gif)
+<!-- Uncomment once docs/demo.gif exists:
+![prose-signals demo: a draft with flagged passages highlighted and signal cards alongside](docs/demo.gif) -->
 
-<!-- TODO(publish): add the CI badge once the repo has a home:
-[![CI](https://github.com/<owner>/prose-signals/actions/workflows/ci.yml/badge.svg)](https://github.com/<owner>/prose-signals/actions/workflows/ci.yml) -->
+[![CI](https://github.com/nireson/prose-signals/actions/workflows/ci.yml/badge.svg)](https://github.com/nireson/prose-signals/actions/workflows/ci.yml)
 
 **prose-signals measures the stylistic signals AI-text detectors look for in a draft and highlights the passages that trip them, without rewriting a word.**
 
@@ -20,9 +20,9 @@ I've worked as a journalist and editor for a long time, and over the last couple
 Requires [uv](https://docs.astral.sh/uv/) (it will fetch Python 3.12 if needed).
 
 ```bash
-git clone https://github.com/<owner>/prose-signals.git
+git clone https://github.com/nireson/prose-signals.git
 cd prose-signals
-uv sync
+uv sync --locked
 
 # Web demo: paste text or click a sample, see highlights
 uv run prose-signals serve            # http://127.0.0.1:8000
@@ -40,8 +40,14 @@ uv run ruff check . && uv run ruff format --check .
 Optional perplexity signal (pulls in PyTorch and downloads GPT-2, about 500 MB on first run):
 
 ```bash
-uv sync --extra perplexity
+uv sync --locked --extra perplexity
 uv run prose-signals check --sample field-notes --perplexity
+```
+
+Without uv, install from a clone with pip (the `api` extra is needed for `serve`):
+
+```bash
+pip install '.[api]'
 ```
 
 ### As a library
@@ -96,7 +102,7 @@ Each signal returns a level (low / medium / high), a plain-language explanation,
 
 There is no single "AI score." The tool reports each signal separately because a single number invites people to treat it as a verdict, and none of these signals is one.
 
-The three bundled samples show the range: `field-notes` (my own reporting-style prose) trips nothing; `stock-explainer` (written to be formulaic) trips everything; `agency-memo` (a dry but entirely plausible human memo) trips passive voice and openers. That last one is the point: human writing can carry these signals too, and the writer gets to decide whether that's a problem.
+The three bundled samples show the range: `field-notes` (fictional field notes about a made-up town, written for this repo) trips nothing; `stock-explainer` (written to be formulaic) trips everything; `agency-memo` (a dry but entirely plausible human memo) trips passive voice and openers. That last one is the point: human writing can carry these signals too, and the writer gets to decide whether that's a problem.
 
 ## Stack
 
@@ -124,6 +130,7 @@ tests/               pytest suite (perplexity tested with a fake scorer)
 - These are heuristics. Every pattern flagged here also appears in good human writing; a flag means "reread this," not "a machine wrote this."
 - The sentence splitter is regex-based. It handles common abbreviations and initials but will occasionally split or merge oddly on unusual punctuation.
 - The passive-voice check is a pattern match, not a parse. It misses some passives and counts some adjectives ("was tired") as passive.
+- The openers check buckets sentences by their first word. Any capitalized first word that is not a known connector, adverb or preposition counts as subject-first, so openers like "No contaminants were found" or "Questions about..." land in that bucket too.
 - Thresholds are general rules of thumb for English editorial prose, not tuned against a detector. Fiction, poetry, legal text and technical docs have different norms.
 - GPT-2 is old. Text from current models is often only moderately predictable to it, so the perplexity signal is weak on its own: on the bundled `stock-explainer` sample only a quarter of sentences fall below the cut-off.
 - English only.

@@ -124,7 +124,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             import uvicorn
         except ImportError:
-            print("The web demo needs the api extra: uv sync --extra api", file=sys.stderr)
+            print(
+                "The web demo needs the api extra: pip install 'prose-signals[api]' "
+                "(or uv sync --extra api in a clone).",
+                file=sys.stderr,
+            )
             return 1
         print(f"prose-signals demo on http://{args.host}:{args.port}")
         uvicorn.run("prose_signals.api:app", host=args.host, port=args.port)

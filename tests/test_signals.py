@@ -98,3 +98,13 @@ def test_passive_density_levels() -> None:
     assert r.level == "high"
     assert len(r.spans) == 3
     assert passive.compute([]).level == "low"
+
+
+def test_transitions_explanation_only_ranks_when_repeated() -> None:
+    once = "Furthermore, the plan works. Additionally, it is cheap."
+    r = transitions.compute(once, word_count(once))
+    assert "Found:" in r.explanation and "Most frequent" not in r.explanation
+
+    twice = "Furthermore, the plan works. Furthermore, it is cheap."
+    r = transitions.compute(twice, word_count(twice))
+    assert 'Most frequent: "furthermore" x2' in r.explanation

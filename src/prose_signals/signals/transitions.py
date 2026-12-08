@@ -106,18 +106,19 @@ def compute(text: str, total_words: int) -> SignalResult:
     else:
         level = "low"
 
-    top = ", ".join(
-        f'"{p}" x{n}' for p, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
-    )
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    if repeat > 1:
+        top = " Most frequent: " + ", ".join(f'"{p}" x{n}' for p, n in ranked) + "."
+    elif ranked:
+        top = " Found: " + ", ".join(f'"{p}"' for p, _ in ranked) + "."
+    else:
+        top = ""
     return SignalResult(
         key=KEY,
         label=LABEL,
         value=rate,
         level=level,
-        explanation=(
-            f"{len(hits)} stock phrase(s), {rate:.1f} per 1,000 words."
-            + (f" Most frequent: {top}." if top else "")
-        ),
+        explanation=(f"{len(hits)} stock phrase(s), {rate:.1f} per 1,000 words.{top}"),
         advice=ADVICE,
         spans=spans,
         details={"counts": counts},
