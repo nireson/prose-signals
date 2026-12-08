@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prose-signals</title>
+<style>
+  :root {
+    --paper: #f7f4ee;
+    --ink: #1d1b18;
+    --muted: #6b655c;
+    --rule: #d9d2c5;
+    --card: #fffdf8;
+    --low: #3f7d4e;
+    --medium: #b7791f;
+    --high: #b23a2e;
+    --burstiness: #cfe0f5;
+    --openers: #e4d6f2;
+    --transitions: #f9d9b3;
+    --passive: #d3ecd5;
+    --perplexity: #f4c9c3;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header { padding: 28px 32px 12px; border-bottom: 3px double var(--rule); }
+  header h1 { margin: 0; font: 700 30px/1.1 Georgia, "Times New Roman", serif; letter-spacing: -0.5px; }
+  header p { margin: 6px 0 0; color: var(--muted); max-width: 70ch; }
+  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 28px; padding: 24px 32px 48px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar .label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; margin-right: 4px; }
+  button {
+    font: inherit; font-size: 14px; border: 1px solid var(--ink); background: transparent; color: var(--ink);
+    padding: 6px 12px; border-radius: 3px; cursor: pointer;
+  }
+  button.primary { background: var(--ink); color: var(--paper); }
+  button:disabled { opacity: 0.5; cursor: progress; }
+  label.check { font-size: 14px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  textarea, #annotated {
+    width: 100%; min-height: 420px; padding: 20px 22px; background: var(--card);
+    border: 1px solid var(--rule); border-radius: 3px; color: var(--ink);
+    font: 18px/1.7 Georgia, "Times New Roman", serif;
+  }
+  textarea { resize: vertical; }
+  #annotated { white-space: pre-wrap; display: none; }
+  mark { background: var(--c1); border-bottom: 2px solid var(--c2, transparent); border-radius: 2px; padding: 1px 0; color: inherit; }
+  mark.dim { background: transparent; border-bottom-color: transparent; }
+  .summary { font: 600 15px/1.4 Georgia, serif; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+  .card { background: var(--card); border: 1px solid var(--rule); border-left: 6px solid var(--swatch); border-radius: 3px; padding: 12px 14px; margin-bottom: 12px; cursor: pointer; }
+  .card.active { outline: 2px solid var(--ink); }
+  .card h3 { margin: 0; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
+  .card p { margin: 6px 0 0; font-size: 14px; }
+  .card .advice { color: var(--muted); }
+  .level { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+  .level.low { color: var(--low); } .level.medium { color: var(--medium); } .level.high { color: var(--high); }
+  .hint { color: var(--muted); font-size: 14px; }
+  .error { color: var(--high); font-size: 14px; }
+  footer { padding: 0 32px 32px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>prose-signals</h1>
+  <p>Paste a draft and see which passages carry the signals AI-text detectors look for. Nothing is rewritten and nothing is stored. You decide what to change.</p>
+</header>
+<main>
+  <section>
+    <div class="toolbar" id="samples"><span class="label">Samples</span></div>
+    <textarea id="input" placeholder="Paste a few paragraphs of your own writing..."></textarea>
+    <div id="annotated" aria-live="polite"></div>
+    <div class="toolbar" style="margin-top:12px">
+      <button class="primary" id="analyze">Analyze</button>
+      <button id="edit" hidden>Edit text</button>
+      <label class="check"><input type="checkbox" id="ppl"> Include GPT-2 perplexity (needs the optional extra)</label>
+    </div>
+    <div class="error" id="error"></div>
+  </section>
+  <aside>
+    <div id="results"><p class="hint">Results appear here. Click a signal to show only its highlights.</p></div>
+  </aside>
+</main>
+<footer>Heuristic signals only. A flag is a reason to reread a passage, not proof of anything.</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const input = $("input"), annotated = $("annotated"), results = $("results");
+let lastReport = null, activeKey = null;
+
+const swatch = (key) => `var(--${key}, #ddd)`;
+
+async function loadSamples() {
+  try {
+    const res = await fetch("/api/samples");
+    const samples = await res.json();
+    for (const s of samples) {
+      const b = document.createElement("button");
+      b.textContent = s.name;
+      b.title = s.description;
+      b.onclick = () => { showEditor(); input.value = s.text; run(); };
+      $("samples").appendChild(b);
+    }
+  } catch (e) { /* samples are optional */ }
+}
+
+function showEditor() {
+  input.style.display = "block"; annotated.style.display = "none"; $("edit").hidden = true;
+}
+
+async function run() {
+  const text = input.value;
+  if (!text.trim()) { $("error").textContent = "Paste some text first."; return; }
+  $("error").textContent = ""; $("analyze").disabled = true;
+  try {
+    const res = await fetch("/api/analyze", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, perplexity: $("ppl").checked }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed.");
+    lastReport = data; activeKey = null;
+    renderText(); renderCards();
+    input.style.display = "none"; annotated.style.display = "block"; $("edit").hidden = false;
+  } catch (e) {
+    $("error").textContent = e.message;
+  } finally {
+    $("analyze").disabled = false;
+  }
+}
+
+function notesFor(seg) {
+  const notes = [];
+  for (const sig of lastReport.signals) {
+    if (!seg.signals.includes(sig.key)) continue;
+    for (const sp of sig.spans) {
+      if (sp.start <= seg.start && seg.end <= sp.end) { notes.push(`${sig.label}: ${sp.note}`); break; }
+    }
+  }
+  return notes.join("\n");
+}
+
+function renderText() {
+  annotated.replaceChildren();
+  for (const seg of lastReport.segments) {
+    const keys = activeKey ? seg.signals.filter((k) => k === activeKey) : seg.signals;
+    if (!keys.length) { annotated.appendChild(document.createTextNode(seg.text)); continue; }
+    const m = document.createElement("mark");
+    m.textContent = seg.text;
+    m.style.setProperty("--c1", swatch(keys[0]));
+    if (keys[1]) m.style.setProperty("--c2", `color-mix(in srgb, ${swatch(keys[1])} 100%, #000 25%)`);
+    m.title = notesFor(seg);
+    annotated.appendChild(m);
+  }
+}
+
+function renderCards() {
+  const r = lastReport;
+  results.replaceChildren();
+  const p = document.createElement("p");
+  p.className = "summary";
+  p.textContent = `${r.word_count} words, ${r.sentence_count} sentences. ${r.elevated_count} of ${r.signals.length} signals elevated.`;
+  results.appendChild(p);
+  for (const sig of r.signals) {
+    const card = document.createElement("div");
+    card.className = "card" + (activeKey === sig.key ? " active" : "");
+    card.style.setProperty("--swatch", swatch(sig.key));
+    const h = document.createElement("h3");
+    const name = document.createElement("span"); name.textContent = sig.label;
+    const lvl = document.createElement("span"); lvl.className = `level ${sig.level}`; lvl.textContent = sig.level;
+    h.append(name, lvl);
+    const ex = document.createElement("p"); ex.textContent = sig.explanation;
+    card.append(h, ex);
+    if (sig.level !== "low" && sig.advice) {
+      const adv = document.createElement("p"); adv.className = "advice"; adv.textContent = sig.advice;
+      card.appendChild(adv);
+    }
+    card.onclick = () => { activeKey = activeKey === sig.key ? null : sig.key; renderText(); renderCards(); };
+    results.appendChild(card);
+  }
+}
+
+$("analyze").onclick = run;
+$("edit").onclick = showEditor;
+loadSamples();
+</script>
+</body>
+</html>
