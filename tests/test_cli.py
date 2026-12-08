@@ -144,3 +144,43 @@ def test_help_has_examples(capsys) -> None:
     with pytest.raises(SystemExit):
         main(["--help"])
     assert "examples:" in capsys.readouterr().out
+
+
+def test_fail_on_sets_exit_status(capsys) -> None:
+    assert main(["check", "--sample", "stock-explainer", "--fail-on", "high"]) == 3
+    assert main(["check", "--sample", "field-notes", "--fail-on", "medium"]) == 0
+    assert "No signal stands out" in capsys.readouterr().out
+
+
+def test_fail_on_ignores_too_short_text(tmp_path) -> None:
+    f = tmp_path / "short.txt"
+    f.write_text("Furthermore, moreover, additionally. In conclusion, delve.")
+    assert main(["check", str(f), "--fail-on", "medium"]) == 0
+
+
+def test_version(capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.startswith("prose-signals ")
+
+
+def test_missing_perplexity_still_prints_the_report(capsys, monkeypatch) -> None:
+    from prose_signals import analyzer
+    from prose_signals.signals.perplexity import PerplexityUnavailableError
+
+    def boom() -> None:
+        raise PerplexityUnavailableError("Perplexity needs the optional extra.")
+
+    monkeypatch.setattr(analyzer, "_shared_scorer", boom)
+    assert main(["check", "--sample", "field-notes", "--perplexity", "--no-color"]) == 1
+    captured = capsys.readouterr()
+    assert "Sentence rhythm" in captured.out
+    assert "Perplexity skipped. Perplexity needs the optional extra." in captured.err
+
+
+def test_counts_explain_left_out_headings(tmp_path, capsys) -> None:
+    f = tmp_path / "d.txt"
+    f.write_text("## Plan\n\nWe met. We talked.\n\n- First item here.\n- Second item here.\n")
+    main(["check", str(f), "--no-color"])
+    assert "4 sentences (2 in running prose;" in capsys.readouterr().out

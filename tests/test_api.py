@@ -55,3 +55,31 @@ def test_perplexity_unavailable_returns_501(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(api, "analyze", boom)
     r = client.post("/api/analyze", json={"text": "Hello there.", "perplexity": True})
     assert r.status_code == 501
+
+
+def test_extra_phrases_are_flagged() -> None:
+    text = "Our cash flow is fine this year. The cash flow report is out. " * 3
+    r = client.post("/api/analyze", json={"text": text, "extra_phrases": ["cash flow"]})
+    assert r.status_code == 200
+    stock = next(s for s in r.json()["signals"] if s["key"] == "transitions")
+    assert stock["details"]["counts"] == {"cash flow": 6}
+
+
+def test_unknown_field_is_refused_plainly() -> None:
+    r = client.post("/api/analyze", json={"text": "Hello there.", "extra_phrase": ["x"]})
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("Unknown field 'extra_phrase'")
+
+
+def test_too_many_or_too_long_phrases() -> None:
+    long = client.post("/api/analyze", json={"text": "Hi.", "extra_phrases": ["x" * 81]})
+    many = client.post("/api/analyze", json={"text": "Hi.", "extra_phrases": ["x"] * 201})
+    for r in (long, many):
+        assert r.status_code == 422
+        assert "extra_phrases" in r.json()["detail"]
+
+
+def test_length_message_rounds_the_word_count() -> None:
+    r = client.post("/api/analyze", json={"text": "x" * (api.MAX_CHARS + 1)})
+    if api.MAX_CHARS == 50000:
+        assert "about 8,000 words" in r.json()["detail"]

@@ -21,8 +21,9 @@ import textwrap
 from collections.abc import Sequence
 from typing import TextIO
 
+from . import __version__
 from .analyzer import analyze
-from .models import MIN_SENTENCES, MIN_WORDS, Report
+from .models import Report
 from .samples import list_samples, load_sample
 from .signals.perplexity import PerplexityUnavailableError
 from .signals.transitions import load_phrase_file
@@ -47,6 +48,9 @@ _SIGNAL_TAG = {
 # Signals that cover whole sentences or runs of them; the rest mark a word or phrase.
 _WIDE = frozenset({"burstiness", "passive", "perplexity"})
 INDENT = " " * 9
+# Exit status when --fail-on trips. 1 is for errors (unreadable file, empty input),
+# 2 is argparse's usage error, so a flagged draft gets its own code.
+EXIT_FLAGGED = 3
 
 
 def _style(text: str, code: str, enabled: bool) -> str:
@@ -71,12 +75,11 @@ def render_report(
 ) -> None:
     width = width or min(shutil.get_terminal_size((100, 24)).columns, 100)
     w = out.write
-    w(f"{_plural(report.word_count, 'word')}, " f"{_plural(report.sentence_count, 'sentence')}\n")
+    w(counts_line(report) + "\n")
     if report.too_short:
         w(
             _wrap(
-                f"Too short for a fair read: most signals need at least {MIN_SENTENCES} "
-                f"sentences and {MIN_WORDS} words. EARLY marks something that showed up "
+                f"{report.short_reason} EARLY marks something that showed up "
                 "but can't be weighed yet, and N/A means nothing showed up.",
                 width,
                 indent="",
@@ -84,7 +87,7 @@ def render_report(
             + "\n"
         )
     else:
-        w(f"{len(report.elevated)} of {len(report.signals)} signals elevated\n\n")
+        w(verdict(report) + "\n\n")
 
     for sig in report.signals:
         level = sig.level if sig.measured else "n/a"
@@ -230,6 +233,28 @@ def highlight_text(report: Report, *, color: bool, width: int | None = None) -> 
     return _wrap_tagged(tagged, width) if width else tagged
 
 
+def counts_line(report: Report) -> str:
+    """ "281 words, 12 sentences (8 in running prose; headings and list items aren't
+    counted for rhythm or openers)" so the openers card's 8 doesn't look like a bug."""
+    line = f"{_plural(report.word_count, 'word')}, {_plural(report.sentence_count, 'sentence')}"
+    prose_n = report.prose_sentence_count
+    if prose_n is not None and prose_n != report.sentence_count:
+        line += (
+            f" ({prose_n:,} in running prose; headings and list items aren't counted "
+            "for rhythm or openers)"
+        )
+    return line
+
+
+def verdict(report: Report) -> str:
+    """The same headline the web page uses."""
+    measured = [s for s in report.signals if s.measured]
+    n = len(report.elevated)
+    if not n:
+        return "No signal stands out"
+    return f"{n} of {len(measured)} signals {'stands' if n == 1 else 'stand'} out"
+
+
 def _plural(n: int, noun: str) -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
@@ -261,9 +286,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "  prose-signals check --sample stock-explainer  try a bundled sample\n"
             "  pbpaste | prose-signals check -               read from standard input\n"
             "  prose-signals check draft.txt --phrases house-list.txt --json\n"
+            "  prose-signals check draft.txt --fail-on high  exit 3 if any signal is high\n"
             "  prose-signals serve                           web page on http://127.0.0.1:8000"
         ),
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="Analyze a text file, stdin, or a bundled sample.")
@@ -280,6 +307,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--phrases",
         metavar="FILE",
         help="Extra stock phrases to flag, one per line (lines starting with # are ignored).",
+    )
+    check.add_argument(
+        "--fail-on",
+        choices=["medium", "high"],
+        help=(
+            f"Exit with status {EXIT_FLAGGED} when any measured signal reaches this level, "
+            "for scripts and CI. The report still prints."
+        ),
     )
 
     sub.add_parser("samples", help="List bundled sample texts.")
@@ -369,11 +404,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Input is empty.", file=sys.stderr)
         return 1
 
+    skipped = ""
     try:
         report = analyze(text, use_perplexity=args.perplexity, extra_phrases=extra)
     except PerplexityUnavailableError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+        # The four heuristic signals don't need a model: still show them.
+        skipped = str(exc)
+        report = analyze(text, extra_phrases=extra)
 
     if args.json:
         json.dump(report.to_dict(), sys.stdout, indent=2)
@@ -382,7 +419,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         # https://no-color.org: any non-empty NO_COLOR turns color off.
         color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
         render_report(report, color=color, highlight=args.highlight, out=sys.stdout)
-    return 0
+    if skipped:
+        print(f"Perplexity skipped. {skipped}", file=sys.stderr)
+    if args.fail_on and _trips(report, args.fail_on):
+        return EXIT_FLAGGED
+    return 1 if skipped else 0
+
+
+def _trips(report: Report, threshold: str) -> bool:
+    """True when a measured signal is at ``threshold`` or above (on a full-length text)."""
+    if report.too_short:
+        return False  # an early read is not a fair basis for failing a build
+    wanted = {"medium": ("medium", "high"), "high": ("high",)}[threshold]
+    return any(s.measured and s.level in wanted for s in report.signals)
 
 
 if __name__ == "__main__":  # pragma: no cover
